@@ -2,7 +2,7 @@
 // Blocks writes outside the project, c:\tmp, ~/.claude, the session scratchpad and the roots listed in
 // ~/.claude/write-scope-extra-roots.txt; blocks system-wide destruction everywhere; lets MySQL writes reach
 // only the project database (wp-config.php DB_NAME or .claude/allowed-db); asks before a shell command
-// rewrites the security configuration. Reads stay free everywhere (secrets: guard-secrets-read).
+// rewrites the security configuration. Reads stay free everywhere.
 // Exit 2 with a JSON reason on stderr blocks, exit 0 allows.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
