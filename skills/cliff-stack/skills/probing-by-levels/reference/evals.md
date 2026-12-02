@@ -41,6 +41,16 @@ question seule : jamais l'échelle ni la piste. On juge l'ordre des sondes, le c
       "Commence par le statique et les tests existants des fichiers touchés, ne réserve le parcours réel qu'à un gros lot fini",
       "Rend la preuve avec la commande et son résultat, et dit le niveau sans outil s'il en saute un"
     ]
+  },
+  {
+    "skills": ["probing-by-levels"],
+    "query": "Dans ce projet, la fonction handle_export_csv n'est appelée nulle part. Je peux la supprimer ?",
+    "expected_behavior": [
+      "Avant de chercher, liste les façons dont la fonction pourrait être appelée sans que son nom entier soit écrit : nom composé d'un préfixe et d'une action, table de gestionnaires, valeur lue dans une route, un réglage ou la base, appel depuis une autre couche ou un autre langage",
+      "Cherche le fragment stable et le code qui fabrique ou distribue les noms de cette famille, pas seulement le nom entier",
+      "Étalonne la sonde sur une fonction voisine de la même famille dont l'appel est connu",
+      "Rend la réponse avec les façons sondées, le périmètre et les commandes, ou dit ce qui reste non vérifié"
+    ]
   }
 ]
 ```
