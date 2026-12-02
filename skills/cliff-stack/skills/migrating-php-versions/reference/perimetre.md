@@ -1,0 +1,33 @@
+# Établir le périmètre du code maison
+
+Le périmètre se déduit de signaux lus dans le projet. Aucun ne suffit seul ; deux signaux concordants classent un dossier, un désaccord en fait une zone grise.
+
+## Signaux qui désignent du code maison
+
+- Dossiers déclarés dans les sections de chargement automatique du fichier de dépendances racine du projet.
+- En-tête de plugin, de thème ou de module dont l'auteur est l'organisation du projet, sans adresse d'annuaire public.
+- Sous-module ou sous-arbre git pointant vers un dépôt de la même organisation que le projet.
+- Exception explicite dans les règles d'exclusion de git, sous un dossier de code tiers par ailleurs ignoré.
+- Historique : le dossier est modifié par les auteurs du projet, commit après commit, et non par des mises à jour en bloc.
+
+## Signaux qui désignent du code tiers
+
+- Dossier d'installation du gestionnaire de paquets, lu dans sa configuration et non supposé, à tout niveau de l'arborescence.
+- Socle du CMS ou du framework. Quand le socle fournit une vérification d'intégrité de ses fichiers, la lancer avant et après.
+- En-tête ou fichier de présentation qui renvoie à un annuaire public, ou paquet retrouvé sur un registre public sous le même nom.
+- Fichier de dépendances, licence ou espace de noms propres au dossier et étrangers au projet : c'est une bibliothèque embarquée, même au milieu d'un dossier maison. Elle va dans `exclude`.
+
+## Ce qui ne prouve rien
+
+- Le suivi par git.
+- Un réglage qui coupe les mises à jour automatiques : il se trouve aussi sur du code tiers payant.
+- Le nom du dossier.
+
+## Zones grises, à lister et à soumettre
+
+- **Code tiers modifié sur place.** Le comparer à sa version publiée ; s'il diffère, c'est une divergence à signaler, pas du code maison à migrer.
+- **Surcharges** : thème enfant, gabarits d'un plugin tiers copiés dans le thème. La copie est maison, mais elle suit la structure de l'original ; la corriger peut demander de la resynchroniser avec lui.
+- **Code partagé entre projets** (thème de base, bibliothèque interne copiée). Le correctif appartient à la source commune ; le noter pour qu'il n'y soit pas refait projet par projet.
+- **Fichiers générés** (compilation, cache, optimisation). Ils ne se corrigent pas : on corrige leur source et on les régénère par la commande du projet.
+
+Tout dossier resté ambigu est exclu par défaut et nommé dans la demande de validation.
