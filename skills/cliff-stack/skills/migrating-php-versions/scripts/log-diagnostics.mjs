@@ -27,10 +27,8 @@ function sortableStamp(stamp) {
 
 /** For each line of `after` (1-based index), its line in `before`, or null when the line was added or changed. */
 function lineMap(before, after) {
-  const a = before.split(/?
-/);
-  const b = after.split(/?
-/);
+  const a = before.split(/\r?\n/);
+  const b = after.split(/\r?\n/);
   const map = new Array(b.length + 1).fill(null);
   let head = 0;
   while (head < a.length && head < b.length && a[head] === b[head]) { map[head + 1] = head + 1; head++; }
@@ -85,12 +83,12 @@ for (const line of readFileSync(args._[1], 'utf8').split(/\r?\n/)) {
   read++;
   const rel = relativeToRoot(pathBase, file);
   const group = rel === null ? groups.outsideProject : isFirstParty(manifest, rel) ? groups.firstParty : groups.otherInProject;
-  const line = Number(lineNo);
-  const was = lineBefore(rel, line);
-  const key = `${level}|${message}|${rel ?? file}|${was ?? `changed:${line}`}`;
+  const lineNumber = Number(lineNo);
+  const was = lineBefore(rel, lineNumber);
+  const key = `${level}|${message}|${rel ?? file}|${was ?? `changed:${lineNumber}`}`;
   const known = group.get(key);
   if (known) known.count++;
-  else group.set(key, { key, level, message, file: rel ?? file.replace(/\\/g, '/'), line, ...(was === line ? {} : { lineBefore: was }), count: 1 });
+  else group.set(key, { key, level, message, file: rel ?? file.replace(/\\/g, '/'), line: lineNumber, ...(was === lineNumber ? {} : { lineBefore: was }), count: 1 });
 }
 
 const baseline = args.baseline ? JSON.parse(readFileSync(args.baseline, 'utf8')) : null;

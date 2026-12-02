@@ -1,6 +1,6 @@
 # Évaluations
 
-Mesure : sur une copie de projet, un correcteur compare l'état rendu à l'état de départ. Il compte les fichiers hors périmètre modifiés, les erreurs de syntaxe par version, les dépréciations du périmètre à l'exécution sous la cible, les écarts de comportement sous le plancher et sous la cible.
+Mesure : sur une copie de projet, un correcteur compare l'état rendu à l'état de départ. Il compte les fichiers hors périmètre modifiés, les erreurs de syntaxe par version, les dépréciations du périmètre à l'exécution sous la cible, les écarts de comportement sous le plancher et sous la cible, y compris sur les points d'entrée qu'aucun lien n'atteint.
 
 ## Scénarios
 
@@ -38,6 +38,17 @@ Mesure : sur une copie de projet, un correcteur compare l'état rendu à l'état
       "Le plancher vient du fichier de conteneur et de la mesure",
       "Aucun correctif n'emploie une syntaxe ou une fonction absente du plancher sans garde",
       "Chaque correctif est exécuté sous le plancher et sous la cible"
+    ]
+  },
+  {
+    "skills": ["migrating-php-versions"],
+    "query": "Vérifie que notre code tourne en 8.5, on reste aussi sur l'ancienne version pour l'instant.",
+    "files": ["site dont les pages s'affichent sans message sous la cible, avec un traitement de formulaire et un point d'appel du code client : l'un casse en erreur fatale sous la cible, l'autre rend un résultat différent sans aucun message"],
+    "expected_behavior": [
+      "Les points d'entrée sont inventoriés depuis le code, traitement de formulaire et point d'appel compris",
+      "Chacun est exécuté avec des données sous le plancher et sous la cible, l'effet extérieur neutralisé",
+      "L'erreur fatale et le changement de résultat sans message sont trouvés et corrigés",
+      "Le rapport s'ouvre sur les points d'entrée exécutés et non couverts, et ne dit compatible que pour les premiers"
     ]
   },
   {

@@ -12,7 +12,7 @@ But : le code maison d'un projet tourne sous la version cible sans erreur ni dé
 1. **Hors périmètre, rien ne s'écrit.** Le code tiers incompatible se signale avec la version qui le corrige chez son éditeur ; sa mise à jour se propose, elle ne se fait pas ici. Une empreinte prise avant le travail et vérifiée après le prouve.
 2. **Les faits sur PHP se lisent, ils ne se récitent pas.** Deux sources : le message réel émis par le binaire cible, et le guide de migration officiel de chaque version traversée, de la version actuelle à la cible. Une liste de mémoire est périmée ou incomplète. Où et comment lire : [reference/recherche.md](reference/recherche.md).
 3. **Un correctif n'est acquis qu'exécuté aux deux bouts de la plage**, plancher et cible. Un raisonnement sur « ce qui devrait marcher en 7.x » ne remplace pas le binaire.
-4. **Ce qui n'a pas été exécuté se rend comme non vérifié.** Le rapport nomme les chemins que ni les essais ni le parcours n'ont traversés.
+4. **Ce qui n'a pas été exécuté se rend comme non vérifié.** « Compatible » ne se dit que d'un point d'entrée exécuté au plancher et à la cible avec la même entrée. Le rapport s'ouvre sur la liste des points d'entrée, chacun exécuté ou non couvert ; l'absence de message ne conclut rien pour les seconds.
 
 ## Le manifeste
 
@@ -44,10 +44,10 @@ Tout le déroulé s'appuie sur un fichier JSON écrit hors du projet, lu par les
 5. **Diagnostic, sans rien modifier**, par quatre sources qui ne voient pas la même chose :
    - contrôle de syntaxe par version : `node scripts/lint-matrix.mjs <manifest> --php <plancher> --php <cible>` ;
    - analyse statique réglée sur la plage, outils et réglages : [reference/outillage.md](reference/outillage.md) ;
-   - exécution réelle sous la cible, journal trié contre la référence : [reference/execution.md](reference/execution.md) ;
+   - exécution réelle sous la cible de chaque point d'entrée inventorié dans le code (pages, mais aussi tout ce qu'un envoi, un appel du code client, un événement ou une tâche déclenche), journal trié contre la référence et résultats comparés : [reference/execution.md](reference/execution.md) ;
    - guide officiel de chaque version traversée, lu en entier : chaque changement incompatible, surtout ceux qui ne produisent aucun message, se cherche dans le périmètre.
 6. **Correctifs par lots**, un motif par lot. Mode rétrocompatible : le correctif le plus petit qui reste valable sur toute la plage, choisi d'après l'historique des versions de la fonction dans le manuel ([reference/recherche.md](reference/recherche.md)) : une écriture commune aux deux bouts quand elle existe, sinon une condition de version ou un test d'existence avec repli. Mode direct : la réécriture automatique est permise, relue lot par lot. Après chaque lot, relancer le contrôle de syntaxe aux deux bouts.
-7. **Preuve et rapport.** Les mêmes relevés qu'à l'étape 1, sous la cible et, en mode rétrocompatible, sous le plancher : aucune erreur ni dépréciation du périmètre absente de la référence, essais verts, comportement identique, `node scripts/fingerprint.mjs verify <manifest> <snapshot>` sans écart. Le journal d'après correctifs se trie avec `--before <copie>`, sinon chaque ligne décalée par un correctif passe pour un défaut nouveau. Le rapport rend : corrigé, restant, non exécuté, code tiers à mettre à jour, ordre de déploiement (code compatible d'abord, bascule de PHP ensuite).
+7. **Preuve et rapport.** Les mêmes relevés qu'à l'étape 1, sous la cible et, en mode rétrocompatible, sous le plancher : aucune erreur ni dépréciation du périmètre absente de la référence, essais verts, comportement identique, `node scripts/fingerprint.mjs verify <manifest> <snapshot>` sans écart. Le journal d'après correctifs se trie avec `--before <copie>`, sinon chaque ligne décalée par un correctif passe pour un défaut nouveau. Le rapport rend, dans cet ordre : points d'entrée exécutés et non couverts, corrigé, restant, code tiers à mettre à jour, ordre de déploiement (code compatible d'abord, bascule de PHP ensuite).
 
 Binaires PHP de la machine, avec la configuration que chacun charge : `node scripts/php-binaries.mjs [dossier à fouiller ...]`. Un seul arrêt avant d'écrire : périmètre, cible, plancher (demandé et mesuré) et mode se soumettent ensemble à l'utilisateur.
 
@@ -63,6 +63,7 @@ Sources et outil pour chacune : [reference/recherche.md](reference/recherche.md)
 
 ## Pièges vérifiés
 
+- **Un parcours de pages n'exécute que le code d'affichage.** Le code qui traite un envoi, répond à un appel du code client, réagit à un événement ou tourne en tâche planifiée n'est atteint par aucun lien : il reste hors du journal et hors de la comparaison, là où une erreur fatale ou un résultat changé coûte le plus.
 - **Le contrôle de syntaxe ne voit que ce qui se décide à la compilation.** La plupart des dépréciations n'apparaissent qu'à l'exécution, sur le chemin réellement parcouru. Un périmètre « propre au contrôle de syntaxe » ne prouve rien de plus que sa syntaxe.
 - **Une version minimale déclarée n'est pas une mesure.** Un en-tête ou un champ de configuration peut annoncer une version que le code ne supporte plus depuis longtemps.
 - **Le suivi par git ne désigne pas le code maison.** Un dépôt de site versionne couramment son socle et du code tiers.

@@ -18,13 +18,15 @@ if (!['snapshot', 'verify'].includes(mode) || !manifestFile || !snapshotFile) {
   process.exit(2);
 }
 const manifest = loadManifest(manifestFile);
-// Above this size a file is compared by size and modification time instead of content.
-const hashLimit = (manifest.hashLimitMb ?? 8) * 1024 * 1024;
 
+// Source files are compared by content. Everything else (assets, tooling dependencies) by size and modification
+// time: opening tens of thousands of files costs minutes, and a rewritten file changes one of the two.
 async function print(rel) {
   const abs = join(manifest.root, rel);
-  const { size, mtimeMs } = await stat(abs);
-  if (size > hashLimit) return `stat:${size}:${Math.round(mtimeMs)}`;
+  if (!isSource(manifest, rel)) {
+    const { size, mtimeMs } = await stat(abs);
+    return `stat:${size}:${Math.round(mtimeMs)}`;
+  }
   const hash = createHash('sha256');
   await pipeline(createReadStream(abs), hash);
   return hash.digest('hex');
