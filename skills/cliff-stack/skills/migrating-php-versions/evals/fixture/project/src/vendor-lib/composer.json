@@ -1,0 +1,6 @@
+{
+    "name": "acme-oss/fixture-lib",
+    "description": "Embedded third-party library, copied into the project by hand.",
+    "license": "MIT",
+    "homepage": "https://packagist.org/packages/acme-oss/fixture-lib"
+}

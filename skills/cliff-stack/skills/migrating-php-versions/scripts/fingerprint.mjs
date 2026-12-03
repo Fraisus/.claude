@@ -2,8 +2,9 @@
 // Proves the code outside the first-party perimeter was left untouched.
 // Usage: node fingerprint.mjs snapshot <manifest.json> <snapshot.json> [--keep <dir>]
 //        node fingerprint.mjs verify   <manifest.json> <snapshot.json>
-// --keep copies the first-party source files as they are now: the way back when the project has no version
-// control, and the line reference log-diagnostics.mjs needs once fixes have moved lines (--before).
+// --keep copies every first-party file as it is now (sources, and the configuration files kept beside them): the way
+// back when the project has no version control, and the line reference log-diagnostics.mjs needs once fixes have
+// moved lines (--before).
 import { createHash } from 'node:crypto';
 import { createReadStream, readFileSync, writeFileSync } from 'node:fs';
 import { copyFile, mkdir, stat } from 'node:fs/promises';
@@ -37,7 +38,7 @@ async function fingerprint() {
   const kept = [];
   for (const rel of walk(manifest)) {
     if (!isFirstParty(manifest, rel)) outside.push(rel);
-    else if (isSource(manifest, rel)) kept.push(rel);
+    else kept.push(rel);
   }
   const prints = {};
   let done = 0;

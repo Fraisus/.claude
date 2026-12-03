@@ -2,7 +2,7 @@
 
 ## Règles d'emploi
 
-- **Réutiliser d'abord ce que le projet déclare** : ses fichiers de configuration d'analyse, de style et d'essais, et ses commandes.
+- **Réutiliser d'abord ce que le projet déclare** : ses fichiers de configuration d'analyse, de style et d'essais, et ses commandes. Avant de se fier à ses essais, lire sur le registre de l'outil d'essais la plage de versions de PHP que sa version installée supporte : s'il ne couvre pas plancher et cible, les essais ne tournent qu'à un bout, et le rapport le dit.
 - **Sinon installer dans un dossier d'outils hors du projet**, jamais dans ses dépendances. Lancer chaque outil par le chemin explicite du binaire PHP voulu.
 - **Régler la version à la main dans chaque outil.** Sans réglage, la cible suit le fichier de dépendances du projet ou le binaire qui lance l'outil, et beaucoup de projets n'ont pas de fichier de dépendances maison.
 - **Borner l'outil au périmètre** : chemins du manifeste en entrée, code tiers donné seulement comme source de symboles (dossiers à lire sans analyser, ou fichiers de signatures du socle à la version installée).

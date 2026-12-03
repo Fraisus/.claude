@@ -20,7 +20,7 @@ Ce skill ne porte aucune liste de changements. Chaque chantier lit les siens, po
 
 ## Du guide au périmètre
 
-Pour chaque entrée du guide : nommer le motif de code concerné, le chercher dans le périmètre, noter le nombre d'occurrences, zéro compris. Les entrées sans occurrence ne se détaillent pas au rapport, leur nombre suffit. Une entrée à occurrences rejoint un lot de correctifs, ou la vérification des changements silencieux.
+Pour chaque entrée du guide : nommer le motif de code concerné, le chercher dans le périmètre, noter le nombre d'occurrences, zéro compris. Les entrées sans occurrence ne se détaillent pas au rapport, leur nombre suffit, rendu comme « recherche statique sans occurrence » : le code appelé par nom dynamique échappe à la recherche. Une entrée à occurrences rejoint un lot de correctifs, ou la vérification des changements silencieux. Une entrée dont le motif est trop général pour être cherché se rend comme non vérifiable par recherche.
 
 ## Choisir un correctif sur une plage
 
