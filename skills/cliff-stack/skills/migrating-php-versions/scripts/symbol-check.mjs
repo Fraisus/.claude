@@ -1,9 +1,13 @@
 #!/usr/bin/env node
-// Crosses the classes and functions the first-party code uses with what defines them, without running any file.
+// Crosses the classes, functions, constants and static members the first-party code uses with what defines them,
+// without running any file.
 // Definitions are read in every source file under the root (third-party included) and under each --defined-in folder
 // (code living outside the root that the project runs with); each binary says what it provides with its configuration.
 // missing: used, defined by no file, provided by some of the binaries only (removed from PHP, extension not loaded).
+// A constant, a static call or a class constant is listed there only: when a part of the binaries provides it.
+// A bare word of the same name as such a constant (a key in "$a[word]", the case of an enum) is listed with it.
 // definedNowhere: used, defined by no file, provided by no binary. With one binary, what it lacks is all here.
+// compiledAtRunTime: the places that compile a text (eval), whose code is not read.
 // definedOnlyInUnloaded (--coverage): used by code a run loaded, defined only in files that run never loaded.
 // quoted: names found only as text ('name', 'Class::method'); namedOnly: classes defined nowhere that only an
 // attribute names, which PHP never looks up. Both are listed to be read and do not change the exit code.
@@ -83,7 +87,10 @@ if (args.coverage) {
 
 // What the tokens of a file cannot tell: said in every report, so that an empty list is never read as a proof.
 const notChecked = [
-  'constants and methods',
+  'what is reached through an object (->): methods and properties',
+  'a member reached by self::, static:: or parent::, whatever class of PHP it comes from',
+  'a constant, a static method or a class constant that no binary given provides: defined at run time or absent, it cannot be told; with one binary none is checked',
+  'a constant some file defines counts as defined, whatever its namespace, its class or the condition around it',
   'a name built at run time: a variable used as a class or a function, a name passed in a variable to a function that calls it',
   'a name written only as a text (a callback given as a string) that no file defines and no binary provides: a text is listed only when a file or a binary knows the name, any other text would be',
   'a class named by a word a later version reserves, and any name of a namespace made of such a word: only a global call is followed, the syntax check of that version reports the file',
@@ -118,42 +125,54 @@ async function ask(binary, helper, lines) {
 
 // Tokens are read once, by the most recent binary: it knows every syntax the others accept.
 const reader = binaries.reduce((a, b) => (b.id > a.id ? b : a));
-const read = JSON.parse(await ask(reader, 'symbols.php', [...files.values()].map((f) => `${f.own ? 'u' : 'd'}|${f.path}`)));
+// Asked by lots: the answer for a whole large project would not fit in one output.
+const lot = 400;
+const wanted = [...files.values()].map((f) => `${f.own ? 'u' : 'd'}|${f.path}`);
+const read = {};
+for (let from = 0; from < wanted.length; from += lot) Object.assign(read, JSON.parse(await ask(reader, 'symbols.php', wanted.slice(from, from + lot))));
 report.tokensReadBy = reader.label;
 
 // PHP compares class and function names without case, for the letters A to Z only.
 const fold = (name) => name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
-const defined = { c: new Map(), f: new Map() };
+// Constants keep their case; the class that holds one does not.
+const norm = (kind, name) => (kind === 'x' ? name : kind === 'n' ? `${fold(name.split('::')[0])}::${name.split('::')[1]}` : fold(name));
+const members = new Set(['x', 'm', 'n']);
+const defined = { c: new Map(), f: new Map(), x: new Map(), m: new Map(), n: new Map() };
 const define = (kind, name, label) => {
-  const known = defined[kind].get(fold(name)) ?? { name, files: [] };
+  const known = defined[kind].get(norm(kind, name)) ?? { name, files: [] };
   known.files.push(label);
-  defined[kind].set(fold(name), known);
+  defined[kind].set(norm(kind, name), known);
 };
 const unreadable = [];
 const loose = [];
 const groups = new Map();
 const dynamic = [];
+const evals = [];
 for (const file of files.values()) {
   const found = read[file.path];
   if (!found) { if (file.own) unreadable.push(file.label); continue; }
   for (const name of found.classes) define('c', name, file.label);
   for (const name of found.functions) define('f', name, file.label);
+  for (const name of found.constants) define('x', name, file.label);
   if (!file.own) continue;
   if (found.loose) loose.push(file.label);
   if (found.dynamic) dynamic.push({ file: file.label, places: found.dynamic });
+  if (found.evals.length) evals.push({ file: file.label, lines: found.evals });
   for (const use of found.uses) {
     // Each use is satisfied by any of its readings: a quoted name is a class or a function, an unqualified call
     // is the function of its namespace or the global one.
     // k: a word the reader reserves, a function call under the binaries that do not.
     const readings = use.k === 's' ? [['c', use.n], ['f', use.n]] : use.k === 'k' ? [['f', use.n]] : [[use.k, use.n], ...(use.alt ? [[use.k, use.alt]] : [])];
-    const key = `${use.k}|${readings.map(([, name]) => fold(name)).join('|')}`;
-    const group = groups.get(key) ?? { name: use.alt ?? use.n, kind: { c: 'class', f: 'function', k: 'function', s: 'quoted' }[use.k], reserved: use.k === 'k', readings, uses: [] };
+    const key = `${use.k}|${readings.map(([kind, name]) => norm(kind, name)).join('|')}`;
+    const group = groups.get(key) ?? { name: use.alt ?? use.n, kind: { c: 'class', f: 'function', k: 'function', s: 'quoted', x: 'constant', m: 'static method', n: 'class constant' }[use.k], member: members.has(use.k), reserved: use.k === 'k', readings, uses: [] };
     group.uses.push({ file: file.label, line: use.l, how: use.h, ...(use.c > 1 ? { times: use.c } : {}), written: use.n });
     groups.set(key, group);
   }
 }
 
-const asked = [...new Set([...groups.values()].flatMap((g) => [...g.readings.map(([kind, name]) => `${kind}|${fold(name)}`), ...(g.reserved ? [`k|${fold(g.name)}`] : [])]))];
+// The class that holds a member is asked too: a member is missing only where its class is not.
+const holder = (group) => fold(group.readings[0][1].split('::')[0]);
+const asked = [...new Set([...groups.values()].flatMap((g) => [...g.readings.map(([kind, name]) => `${kind}|${norm(kind, name)}`), ...(g.reserved ? [`k|${fold(g.name)}`] : []), ...(g.member && g.readings[0][0] !== 'x' ? [`c|${holder(g)}`] : [])]))];
 for (const binary of binaries) {
   const yes = (await ask(binary, 'symbols-provided.php', asked)).split(/\r?\n/);
   // Under a binary that reserves the word, "word(" is the language itself: nothing is missing there.
@@ -174,10 +193,20 @@ report.namedOnly = [];
 if (neverLoaded) report.definedOnlyInUnloaded = [];
 let onlyOtherCase = 0;
 for (const group of groups.values()) {
-  const definitions = group.readings.map(([kind, name]) => ({ kind, ...defined[kind].get(fold(name)) })).filter((d) => d.files);
-  const providedBy = binaries.filter((b) => group.readings.some(([kind, name]) => b.provides.has(`${kind}|${fold(name)}`))).map((b) => b.label);
+  const definitions = group.readings.map(([kind, name]) => ({ kind, ...defined[kind].get(norm(kind, name)) })).filter((d) => d.files);
+  const providedBy = binaries.filter((b) => group.readings.some(([kind, name]) => b.provides.has(`${kind}|${norm(kind, name)}`))).map((b) => b.label);
   if (providedBy.length === binaries.length) continue;
   const lacking = binaries.map((b) => b.label).filter((label) => !providedBy.includes(label));
+  if (group.member) {
+    // Told apart only when a part of the binaries provides it; a class some file defines is not PHP's own, and
+    // where the class itself is missing the class is what the report names.
+    const ofFile = group.readings[0][0] !== 'x' && defined.c.has(holder(group));
+    const withClass = group.readings[0][0] === 'x' ? lacking : lacking.filter((label) => binaries.find((b) => b.label === label).provides.has(`c|${holder(group)}`));
+    if (providedBy.length && !definitions.length && !ofFile && withClass.length && !group.uses.every((use) => use.how === 'attribute')) {
+      report.missing.push({ name: group.name, kind: group.kind, providedBy, missingUnder: withClass, ...shown(group.uses) });
+    }
+    continue;
+  }
   // An attribute nobody reads never makes PHP look the class up: listed, not counted.
   if (group.uses.every((use) => use.how === 'attribute')) {
     if (!definitions.length) report.namedOnly.push({ name: group.name, ...(providedBy.length ? { providedBy, missingUnder: lacking } : {}), ...shown(group.uses) });
@@ -293,6 +322,10 @@ if (unreadable.length) {
 if (loose.length) {
   report.readWithoutGrammar = loose;
   report.warnings.push(`${loose.length} first-party files are refused by the parser of ${reader.label} (short tags read as code): they are read without its grammar, a reserved word used there as a name may be taken for the keyword, which may add an alert or hide one`);
+}
+if (evals.length) {
+  report.compiledAtRunTime = evals;
+  report.warnings.push(`${evals.length} first-party files compile a text at run time (eval): the code they run is not read, it is found and read by hand`);
 }
 if (dynamic.length) {
   report.dynamic = { places: dynamic.reduce((sum, d) => sum + d.places, 0), files: dynamic.sort((a, b) => b.places - a.places).slice(0, usesShown) };

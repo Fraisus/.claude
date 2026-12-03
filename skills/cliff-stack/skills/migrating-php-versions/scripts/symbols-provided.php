@@ -1,7 +1,7 @@
 <?php
 // Helper of symbol-check.mjs: says what this binary provides with its configuration.
 // stdin holds one question per line; prints its first argument, then the lines answered yes.
-// "c|<class>", "f|<function>": this binary provides it. "k|<word>": this binary reads the word as a keyword,
+// "c|<class>", "f|<function>", "x|<constant>", "m|<class>::<method>", "n|<class>::<constant>": this binary provides it. "k|<word>": this binary reads the word as a keyword,
 // so that "word(" is no call of a function under it. "p|<function>": answered "p|<function>|<JSON>" when PHP itself
 // provides the function, with the name, the declared type and the variadic mark of each parameter.
 // It declares no function and no class of its own: each would read as provided by PHP.
@@ -36,6 +36,12 @@ foreach (preg_split('/\R/', trim(stream_get_contents(STDIN))) as $mpvEntry) {
             }
             $mpvFound[] = $mpvEntry . '|' . json_encode($mpvParameters);
         }
+    } elseif ($mpvEntry[0] === 'x') {
+        $mpvYes = defined($mpvName);
+    } elseif ($mpvEntry[0] === 'm' || $mpvEntry[0] === 'n') {
+        $mpvClass = (string) strstr($mpvName, '::', true);
+        $mpvKnown = class_exists($mpvClass, false) || interface_exists($mpvClass, false) || trait_exists($mpvClass, false);
+        $mpvYes = $mpvKnown && ($mpvEntry[0] === 'm' ? method_exists($mpvClass, substr($mpvName, strlen($mpvClass) + 2)) : defined($mpvName));
     } elseif ($mpvEntry[0] === 'f') {
         $mpvYes = function_exists($mpvName);
     } else {

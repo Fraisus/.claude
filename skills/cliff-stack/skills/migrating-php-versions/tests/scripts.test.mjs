@@ -1001,6 +1001,24 @@ test('symbols: a value PHP 8 refuses at an array or object parameter is named, t
   assert.ok(floor.id >= 80000 || old.json.strictArguments.unavailable);
 });
 
+test('symbols: a constant, a static method or a class constant only a part of the binaries provides is named; a polyfill, a class of the project, an attribute are not', { skip: needsPhp }, () => {
+  const r = symbolsOf('symbols-members', {
+    'src/a.php': 'namespace App;\nuse ReflectionProperty as P;\necho FILTER_FLAG_SCHEME_REQUIRED, \\DateTime::createFromInterface($d), P::IS_READONLY, E_ALL, \\DateTime::ATOM, MY_OWN, Mine::NOPE, Mine::nope(), POLYFILLED;\necho $ok ? E_USER_ERROR : FILTER_FLAG_HOST_REQUIRED;\nclass Mine { const Missing_Type X = null; }\n#[\\Attribute(\\Attribute::TARGET_CLASS)] class Marker {}\neval("return 1;");',
+    'src/poly.php': 'if (!defined("POLYFILLED")) { define("POLYFILLED", 1); }\nconst FILTER_FLAG_SCHEME_REQUIRED_OLD = 1;',
+  });
+  assert.deepEqual(r.json.missing.map((s) => [s.name, s.kind, s.uses[0].line]), [
+    ['DateTime::createFromInterface', 'static method', 4], ['FILTER_FLAG_HOST_REQUIRED', 'constant', 5], ['FILTER_FLAG_SCHEME_REQUIRED', 'constant', 4], ['ReflectionProperty::IS_READONLY', 'class constant', 4],
+  ]);
+  assert.deepEqual([r.json.definedNowhere.map((s) => s.name), r.json.namedOnly.map((s) => s.name), r.json.compiledAtRunTime], [['App\\Missing_Type'], ['Attribute'], [{ file: 'src/a.php', lines: [8] }]]);
+  const words = symbolsOf('symbols-members-words', {
+    'src/a.php': 'namespace App\\Sub;\nuse const FILTER_SANITIZE_MAGIC_QUOTES as FSMQ;\necho FSMQ, FILTER_VALIDATE_BOOL;\ngoto SHUT_RD;\nSHUT_RD:\n$s = b"id $a {$a[E_ALL]}"; echo INPUT_SESSION; switch ($a) { case FILTER_FLAG_HOST_REQUIRED; break; }\ntrait TB { function a() {} }\nclass C { use TB { TB::a as protected INPUT_SESSION; } }',
+    'lib/poly.php': 'if (!\\defined("FILTER_VALIDATE_BOOL")) { \\define("FILTER_VALIDATE_BOOL", \\FILTER_VALIDATE_BOOLEAN); }',
+  });
+  assert.deepEqual(words.json.missing.map((s) => [s.name, s.uses[0].line]), [['FILTER_FLAG_HOST_REQUIRED', 7], ['FILTER_SANITIZE_MAGIC_QUOTES', 4], ['INPUT_SESSION', 7]]);
+  const kept = symbolsOf('symbols-members-kept', { 'src/a.php': 'if (!defined("FILTER_FLAG_SCHEME_REQUIRED")) { define("FILTER_FLAG_SCHEME_REQUIRED", 0); }\necho FILTER_FLAG_SCHEME_REQUIRED, filter_flag_scheme_required;' });
+  assert.deepEqual([kept.code, kept.json.missing], [0, []]);
+});
+
 test('symbols: with a coverage report, code outside the perimeter counts as loaded only when the run loaded it, a report of another root is refused', { skip: needsPhp }, () => {
   const files = { 'src/a.php': '$a = array(1); each($a);', 'vendor/stubs/standard.php': 'function each(&$a) {}' };
   const m = symbolProject('symbols-stubs', files);

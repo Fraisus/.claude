@@ -30,4 +30,4 @@ Le périmètre se déduit de signaux lus dans le projet. Aucun ne suffit seul ; 
 - **Code partagé entre projets** (thème de base, bibliothèque interne copiée). Le correctif appartient à la source commune ; le noter pour qu'il n'y soit pas refait projet par projet.
 - **Fichiers générés** (compilation, cache, optimisation). Ils ne se corrigent pas : on corrige leur source et on les régénère par la commande du projet.
 
-Tout dossier resté ambigu est exclu par défaut et nommé dans la demande de validation.
+Tout dossier resté ambigu est exclu par défaut et nommé dans la demande de validation. Cette demande nomme aussi chaque dossier classé tiers qui contient du PHP, avec les deux signaux qui le classent : un dossier maison rangé à tort parmi les tiers n'est ni contrôlé ni corrigé, et aucun script ne le dira.

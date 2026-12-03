@@ -2,7 +2,7 @@
 // Helper of symbol-check.mjs. It runs no file of the project. Argument: <marker>.
 // stdin holds "u|<path>" (definitions and uses wanted) or "d|<path>" (definitions only), one per line;
 // prints the marker, then JSON: what each file defines and uses (classes, functions), read from its tokens.
-// Not followed: constants, methods, names built at run time (counted as "dynamic").
+// Not followed: what is reached through an object, names built at run time (counted as "dynamic").
 
 $builtinTypes = array_flip(array('self', 'static', 'parent', 'int', 'float', 'string', 'bool', 'array', 'callable', 'iterable', 'object', 'mixed', 'void', 'null', 'false', 'true', 'never'));
 $optional = array();
@@ -96,7 +96,7 @@ function resolve_class($name, $ns, $imports)
 
 /** Reads the names of an import statement starting after `use`; returns the index of its last token.
  *  A kind written before the names holds for all of them, one written inside a group for its own name only. */
-function read_imports($tokens, $i, &$classes, &$functions)
+function read_imports($tokens, $i, &$classes, &$functions, &$constants)
 {
     $statementKind = $kind = 'class';
     $prefix = '';
@@ -127,6 +127,8 @@ function read_imports($tokens, $i, &$classes, &$functions)
                 $classes[strtolower($alias)] = $full;
             } elseif ($kind === 'function') {
                 $functions[strtolower($alias)] = $full;
+            } else {
+                $constants[$alias] = $full;
             }
         }
     }
@@ -312,7 +314,7 @@ function read_arguments($tokens, $i, $optional)
     return $shapes ? $shapes : null;
 }
 
-/** uses: k = c (class), f (function), s (quoted name); h = how it is used; l = first line; c = times in the file.
+/** uses: k = c (class), f (function), s (quoted name), x (constant), m (static call), n (class constant); h = how it is used; l = first line; c = times in the file.
  *  calls: each call of a function with its arguments, n and alt as in uses, a = their shapes. loose: read without the grammar. */
 function analyse($code, $optional, $builtinTypes)
 {
@@ -321,15 +323,23 @@ function analyse($code, $optional, $builtinTypes)
     $ns = '';
     $classImports = array();
     $functionImports = array();
+    $constantImports = array();
     $depth = 0;
     $parens = 0;
     $classDepths = array();
     $classOpensAt = null;
     $skip = array();
     $uses = array();
-    $out = array('classes' => array(), 'functions' => array(), 'dynamic' => 0, 'calls' => array(), 'loose' => $loose);
-    $use =function ($kind, $how, $name, $line, $alt = null) use (&$uses) {
-        $key = $kind . '|' . $how . '|' . strtolower($name) . '|' . strtolower((string) $alt);
+    $out = array('classes' => array(), 'functions' => array(), 'constants' => array(), 'dynamic' => 0, 'calls' => array(), 'evals' => array(), 'loose' => $loose);
+    $i = 0;
+    $attributeUntil = 0;
+    $use = function ($kind, $how, $name, $line, $alt = null) use (&$uses, &$i, &$attributeUntil) {
+        // Inside an attribute nothing is looked up unless the code reads the attribute.
+        if ($i < $attributeUntil) {
+            $how = 'attribute';
+        }
+        // Constants keep their case.
+        $key = $kind . '|' . $how . '|' . ($kind === 'x' || $kind === 'n' ? $name : strtolower($name)) . '|' . strtolower((string) $alt);
         if (isset($uses[$key])) {
             $uses[$key]['c']++;
             return;
@@ -377,14 +387,41 @@ function analyse($code, $optional, $builtinTypes)
                 array_pop($classDepths);
             }
             $depth--;
+        } elseif ($id === T_EVAL) {
+            $out['evals'][] = $line;
+        } elseif ($id === T_CONST) {
+            // Each name written before "=" is a constant; in a class, the names before it are its type.
+            $start = $i + 1;
+            $level = 0;
+            for ($j = $i + 1; $j < $count && !($tokens[$j][0] === ';' && $level === 0); $j++) {
+                $at = $tokens[$j][0];
+                if ($at === '(' || $at === '[' || $at === '{') {
+                    $level++;
+                } elseif ($at === ')' || $at === ']' || $at === '}') {
+                    $level--;
+                } elseif ($at === ',' && $level === 0) {
+                    $start = $j + 1;
+                } elseif ($at === '=' && $level === 0 && $j - 1 >= $start && $tokens[$j - 1][0] === 'name') {
+                    $skip[$j - 1] = true;
+                    if (!$classDepths) {
+                        $out['constants'][] = portable(last_segment($tokens[$j - 1][1]));
+                    }
+                    for ($k = $start; $k < $j - 1; $k++) {
+                        if ($tokens[$k][0] === 'name') {
+                            $useClass($tokens[$k][1], $tokens[$k][2], 'type');
+                            $skip[$k] = true;
+                        }
+                    }
+                }
+            }
         } elseif ($id === T_NAMESPACE) {
             if ($next[0] === 'name') {
                 $ns = $next[1];
-                $classImports = $functionImports = array();
+                $classImports = $functionImports = $constantImports = array();
                 $i++;
             } elseif ($next[0] === '{') {
                 $ns = '';
-                $classImports = $functionImports = array();
+                $classImports = $functionImports = $constantImports = array();
             }
         } elseif ($id === T_USE) {
             if ($prev[0] === ')') {
@@ -398,7 +435,7 @@ function analyse($code, $optional, $builtinTypes)
                 }
                 $i--;
             } elseif (!$classDepths) {
-                $i = read_imports($tokens, $i + 1, $classImports, $functionImports);
+                $i = read_imports($tokens, $i + 1, $classImports, $functionImports, $constantImports);
             }
         } elseif (in_array($id, $classKeywords, true) && $prev[0] !== T_DOUBLE_COLON && $next[0] !== ':') {
             if ($next[0] === 'name' && $prev[0] !== T_NEW) {
@@ -447,6 +484,7 @@ function analyse($code, $optional, $builtinTypes)
                     $skip[$j] = true;
                 }
             }
+            $attributeUntil = $j;
         } elseif ($id === T_NEW || $id === T_INSTANCEOF) {
             if ($next[0] === 'name') {
                 $useClass($next[1], $next[2], $id === T_NEW ? 'new' : 'instanceof');
@@ -479,7 +517,14 @@ function analyse($code, $optional, $builtinTypes)
                 $classOpensAt = $parens;
             } elseif ($next[0] === T_DOUBLE_COLON) {
                 // Foo::class is only a text: it never loads the class.
-                $useClass($text, $line, $i + 2 < $count && strtolower($tokens[$i + 2][1]) === 'class' ? 'name' : 'static');
+                $member = $i + 2 < $count ? $tokens[$i + 2] : array(null, '');
+                $asText = strtolower($member[1]) === 'class';
+                $useClass($text, $line, $asText ? 'name' : 'static');
+                // m: a static call; n: a constant of the class (or a case of an enum).
+                if ($member[0] === 'name' && !$asText && $i >= $attributeUntil && !isset($builtinTypes[strtolower($text)])) {
+                    $called = $i + 3 < $count && $tokens[$i + 3][0] === '(';
+                    $use($called ? 'm' : 'n', $called ? 'method' : 'constant', resolve_class($text, $ns, $classImports) . '::' . $member[1], $line);
+                }
             } elseif ($next[0] === '(' && !in_array($prev[0], $notACall, true) && !opens_a_body($tokens, $i + 1)) {
                 $lower = strtolower($text);
                 $global = null;
@@ -493,12 +538,23 @@ function analyse($code, $optional, $builtinTypes)
                     $global = $ns === '' ? null : $text;
                 }
                 $use('f', 'call', $called, $line, $global);
+                if (ltrim($lower, '\\') === 'define' && $i + 2 < $count && $tokens[$i + 2][0] === T_CONSTANT_ENCAPSED_STRING) {
+                    $out['constants'][] = portable(last_segment(substr($tokens[$i + 2][1], 1, -1)));
+                }
                 $shapes = read_arguments($tokens, $i + 1, $optional);
                 if ($shapes) {
                     $out['calls'][] = array('n' => portable($called), 'l' => $line, 'a' => $shapes) + ($global === null ? array() : array('alt' => portable($global)));
                 }
             } elseif ($next[0] === T_VARIABLE || $next[0] === T_ELLIPSIS || ($inClassBody && names_a_variable($tokens, $i))) {
                 $useClass($text, $line, 'type');
+            } elseif (in_array($prev[0], array(T_GOTO, T_AS, T_INSTEADOF, T_PUBLIC, T_PROTECTED, T_PRIVATE), true)) {
+                // A label, the alias of a method. The case of an enum and a key in a text ("$a[word]") stay candidates:
+                // nothing in the tokens tells them from a constant without hiding real ones.
+            } elseif (isset($constantImports[$text])) {
+                $use('x', 'constant', $constantImports[$text], $line);
+            } elseif (!isset($builtinTypes[strtolower($text)]) && strpos(ltrim($text, '\\'), '\\') === false && !($next[0] === ':' && in_array($prev[0], array('(', ',', ';', '{', '}'), true))) {
+                // x: a bare name left over is a constant, or a word the binaries will not know (a label, a named argument).
+                $use('x', 'constant', ltrim($text, '\\'), $line);
             }
         }
     }
@@ -525,7 +581,7 @@ foreach (preg_split('/\R/', trim(stream_get_contents(STDIN))) as $entry) {
     }
     $found = analyse($code, $optional, $builtinTypes);
     if ($entry[0] !== 'u') {
-        unset($found['uses'], $found['calls']);
+        unset($found['uses'], $found['calls'], $found['evals']);
     }
     $report[portable($path)] = $found;
 }
