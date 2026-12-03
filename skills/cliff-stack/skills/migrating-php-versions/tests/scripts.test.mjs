@@ -4,7 +4,7 @@
 // Tests needing a PHP binary below 8.0 and one from 8.1 are skipped, with the reason, when the machine has none.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
@@ -364,7 +364,7 @@ test('coverage: files and lines a run never executed are named, no driver is not
   const bench = dir('coverage-bench');
   cpSync(join(scripts, 'coverage-prepend.php'), join(bench, 'coverage-prepend.php'));
   const steps = put(join(work, 'cov.json'), JSON.stringify([{ id: 'task', file: join(fixture, 'bin/task.php'), args: ['10'] }]));
-  const m = put(join(work, 'cov-manifest.json'), JSON.stringify({ root: fixture, firstParty: ['src', 'bin'], exclude: ['src/vendor-lib'] }));
+  const m = put(join(work, 'cov-manifest.json'), JSON.stringify({ root: fixture, firstParty: ['src', 'bin'], exclude: ['src/vendor-lib'], extensions: ['php', 'inc'] }));
   const prepend = ['--define', `auto_prepend_file=${join(bench, 'coverage-prepend.php')}`];
   run('run-cli.mjs', [steps, join(work, 'cov-plain'), '--php', target.path, '--ini', 'none', ...prepend]);
   assert.equal(run('coverage-report.mjs', [m, join(bench, 'coverage')]).code, 2);
@@ -375,6 +375,9 @@ test('coverage: files and lines a run never executed are named, no driver is not
   assert.ok(r.json.neverLoaded.includes('src/form.php'));
   assert.ok(!r.json.neverLoaded.includes('src/lib/codes.php'));
   assert.ok(!r.json.neverLoaded.some((f) => f.startsWith('src/vendor-lib/')));
+  const partial = run('coverage-report.mjs', [put(join(work, 'cov-partial.json'), JSON.stringify({ root: fixture, firstParty: ['src', 'bin'], exclude: ['src/vendor-lib'] })), join(bench, 'coverage')]);
+  assert.equal(partial.code, 1);
+  assert.deepEqual(partial.json.undeclaredPhp, ['src/helpers.inc']);
 });
 
 test('compare: bytes that are not valid text are still told apart', () => {
@@ -585,4 +588,484 @@ test('log: a file reported under another spelling of its path is still found in 
   const r = run('log-diagnostics.mjs', [m, log, '--baseline', emptyReference('log-n', m)]);
   assert.equal(r.code, 1);
   assert.deepEqual(r.json.groups.firstParty.map((d) => d.file), ['src/a.php']);
+});
+
+test('lint: PHP the manifest does not declare is named and fails the run', { skip: needsPhp }, () => {
+  const root = dir('undeclared');
+  put(join(root, 'src/a.php'), '<?php\n');
+  put(join(root, 'src/view.phtml'), '<?php echo 1;\n');
+  put(join(root, 'src/readme.txt'), 'plain text\n');
+  const r = run('lint-matrix.mjs', [manifest('undeclared', root), '--php', target.path]);
+  assert.equal(r.code, 1);
+  assert.deepEqual(r.json.undeclaredPhp, ['src/view.phtml']);
+  const partial = run('lint-matrix.mjs', [manifest('undeclared-partial', root, { extensions: ['phtml'] }), '--php', target.path]);
+  assert.deepEqual(partial.json.undeclaredPhp, ['src/a.php']);
+  assert.equal(run('lint-matrix.mjs', [manifest('undeclared-full', root, { extensions: ['php', 'phtml'] }), '--php', target.path]).code, 0);
+});
+
+test('command line: a message PHP displays on the standard output does not fill the expectation', { skip: needsPhp }, () => {
+  const code = (html) => `ini_set("display_errors", "1"); ini_set("html_errors", "${html}"); include "export_done.php"; echo "end";`;
+  const steps = put(join(work, 'displayed.json'), JSON.stringify([
+    { id: 'plain', code: code(0), expect: { outcome: 0, contains: 'export_done' } },
+    { id: 'markup', code: code(1), expect: { outcome: 0, contains: 'export_done' } },
+    { id: 'real', code: code(0), expect: { outcome: 0, contains: 'end' } },
+  ]));
+  const r = run('run-cli.mjs', [steps, join(work, 'displayed'), ...bothEnds()]);
+  assert.equal(r.code, 1);
+  for (const pass of r.json.passes) assert.deepEqual(pass.missed, ['plain', 'markup'], pass.version);
+});
+
+test('compare: a served noise pass made under another version is refused, an unknown version is said', () => {
+  const pass = (name, server) => {
+    const p = join(work, name);
+    step(p, 'page', { outcome: 0, failed: false, expect: 'met' }, { 'body.txt': 'token aaa' });
+    if (server !== undefined) put(join(p, 'pass.json'), JSON.stringify({ server }));
+    return p;
+  };
+  const [a, b] = [pass('srv-a', 'PHP/7.4.16'), pass('srv-b', 'PHP/8.5.12')];
+  assert.equal(run('compare-runs.mjs', [a, b, '--noise', pass('srv-n-target', 'PHP/8.5.12')]).code, 2);
+  assert.deepEqual(run('compare-runs.mjs', [a, b, '--noise', pass('srv-n-floor', 'PHP/7.4.16')]).json.warnings, []);
+  const unknown = run('compare-runs.mjs', [pass('srv-u-a', null), pass('srv-u-b', null), '--noise', pass('srv-u-n', null)]);
+  assert.ok(unknown.json.warnings.some((w) => /not recorded/.test(w)));
+});
+
+test('compare: one file reached from both passes is not an identical result', () => {
+  const [a, b] = [join(work, 'live-a'), join(work, 'live-b')];
+  const live = dir('live-state');
+  put(join(live, 'mail.txt'), 'To: a');
+  for (const pass of [a, b]) {
+    step(pass, 'send', { outcome: 0, failed: false, expect: 'met' }, { 'out.txt': 'sent' });
+    symlinkSync(live, join(pass, 'send/mail'), 'junction');
+  }
+  const r = run('compare-runs.mjs', [a, b]);
+  assert.equal(r.code, 1);
+  assert.equal(r.json.different.send[0].file, 'mail/mail.txt');
+});
+
+test('config: an engine extension loaded by the first binary only is named', { skip: needsPhp }, (t) => {
+  const ext = join(dirname(floor.path), 'ext');
+  const engine = ['php_opcache.dll', 'opcache.so'].find((n) => existsSync(join(ext, n)));
+  if (!engine) return t.skip('no engine extension file next to the floor binary');
+  const withIt = put(join(work, 'zend-a.ini'), `zend_extension="${join(ext, engine)}"\n`);
+  const without = put(join(work, 'zend-b.ini'), 'precision = 14\n');
+  const r = run('config-diff.mjs', [floor.path, withIt, floor.path, without]);
+  assert.ok(r.json.missingExtensions.some((e) => /opcache/.test(e)), JSON.stringify(r.json.missingExtensions));
+});
+
+test('log: first-party code reached through a link to one file is found', (t) => {
+  const root = dir('log-o');
+  const outside = dir('log-o-target');
+  put(join(outside, 'c.php'), '<?php\n');
+  mkdirSync(join(root, 'src'));
+  try { symlinkSync(join(outside, 'c.php'), join(root, 'src/linked.php'), 'file'); } catch { return t.skip('this account may not create a link to a file'); }
+  const log = put(join(work, 'o.log'), logLine(realpathSync.native(outside), 'Deprecated', 'old call', 'c.php', 3));
+  const r = run('log-diagnostics.mjs', [manifest('log-o', root), log]);
+  assert.deepEqual(r.json.groups.firstParty.map((d) => d.file), ['src/linked.php']);
+});
+
+test('replay: a served page that shows a fatal error fails whatever its status, an application header is not a version', async () => {
+  const { createServer: http } = await import('node:http');
+  const fatal = ['saved order 42', '<br />', '<b>Fatal error</b>:  Uncaught Error: Call to undefined function each() in /srv/trace.php:3', 'Stack trace:', "#0 /srv/trace.php(4): show('order-total-42')", '#1 {main}', '  thrown in <b>/srv/trace.php</b> on line <b>3</b><br />'].join('\n');
+  const server = http((req, res) => { res.setHeader('x-powered-by', 'MyShop'); res.end(fatal); });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    for (const [n, contains] of ['saved order 42', 'order-total-42'].entries()) {
+      const journey = put(join(work, `shown-${n}.json`), JSON.stringify([{ id: 'send', path: '/', expect: { outcome: 200, contains } }]));
+      assert.equal(await spawnAsync('replay.mjs', [journey, base, join(work, `shown-${n}`)]), 1, contains);
+      assert.equal(JSON.parse(readFileSync(join(work, `shown-${n}`, 'send/meta.json'), 'utf8')).failed, true);
+    }
+    assert.deepEqual(JSON.parse(readFileSync(join(work, 'shown-0/pass.json'), 'utf8')), { server: null });
+  } finally { server.close(); }
+});
+
+test('lint: undeclared PHP is seen behind a short tag or far into the file, markup of another language is not', { skip: needsPhp }, () => {
+  const root = dir('undeclared-forms');
+  put(join(root, 'src/a.php'), '<?php\n');
+  put(join(root, 'src/head.tpl'), '<? $x = 1; ?>');
+  put(join(root, 'src/page.html'), `${'<p>text</p>\n'.repeat(80)}<?php echo 1; ?>`);
+  put(join(root, 'src/feed.xml'), '<?xml version="1.0"?><feed/>');
+  const r = run('lint-matrix.mjs', [manifest('undeclared-forms', root), '--php', target.path]);
+  assert.deepEqual(r.json.undeclaredPhp.sort(), ['src/head.tpl', 'src/page.html']);
+});
+
+test('manifest: a script named in "sources" outside the perimeter is refused', () => {
+  const root = dir('sources-outside');
+  put(join(root, 'src/a.php'), '<?php\n');
+  put(join(root, 'bin/console'), '<?php\n');
+  const r = run('lint-matrix.mjs', [manifest('sources-outside', root, { sources: ['bin/console'] }), '--php', process.execPath]);
+  assert.notEqual(r.code, 0);
+  assert.match(r.stderr, /not under a first-party path/);
+});
+
+test('compare: two names of one file in the two passes are not an identical result', () => {
+  const [a, b] = [join(work, 'hard-a'), join(work, 'hard-b')];
+  const live = put(join(work, 'hard-live.txt'), 'To: a');
+  for (const pass of [a, b]) {
+    step(pass, 'send', { outcome: 0, failed: false, expect: 'met' }, { 'out.txt': 'sent' });
+    linkSync(live, join(pass, 'send/mail.txt'));
+  }
+  assert.equal(run('compare-runs.mjs', [a, b]).code, 1);
+});
+
+test('fingerprint: a small file outside the perimeter rewritten with the same size and date is seen', () => {
+  const root = dir('print');
+  put(join(root, 'src/a.php'), '<?php\n');
+  const tpl = put(join(root, 'vendor/view.tpl'), '<? echo 1; ?>');
+  const m = manifest('print', root);
+  const snapshot = join(work, 'print-snapshot.json');
+  run('fingerprint.mjs', ['snapshot', m, snapshot]);
+  assert.equal(run('fingerprint.mjs', ['verify', m, snapshot]).code, 0);
+  const { atime, mtime } = statSync(tpl);
+  writeFileSync(tpl, '<? echo 2; ?>');
+  utimesSync(tpl, atime, mtime);
+  const r = run('fingerprint.mjs', ['verify', m, snapshot]);
+  assert.equal(r.code, 1);
+  assert.deepEqual(r.json.modified, ['vendor/view.tpl']);
+});
+
+test('lint: a short tag followed by code is PHP, a file that only quotes PHP is named in the manifest', { skip: needsPhp }, () => {
+  const root = dir('undeclared-short');
+  put(join(root, 'src/a.php'), '<?php\n');
+  put(join(root, 'src/head.tpl'), '<h1><?echo $title?></h1><?if($title):?>x<?endif?>');
+  put(join(root, 'src/readme.txt'), 'Usage:\n<?php do_action("x"); ?>\n');
+  const r = run('lint-matrix.mjs', [manifest('undeclared-short', root), '--php', target.path]);
+  assert.deepEqual(r.json.undeclaredPhp.sort(), ['src/head.tpl', 'src/readme.txt']);
+  const named = run('lint-matrix.mjs', [manifest('undeclared-named', root, { extensions: ['php', 'tpl'], notSource: ['src/readme.txt'] }), '--php', target.path]);
+  assert.equal(named.json.undeclaredPhp, undefined);
+  assert.equal(named.json.files, 2);
+});
+
+test('steps: a fatal error is told from a text of the application, on one line, drawn by Xdebug, or with a forced exit code', { skip: needsPhp }, async () => {
+  const steps = put(join(work, 'stops.json'), JSON.stringify([
+    { id: 'app-text', code: 'echo "Fatal error: disk quota reached on backup volume\\nshown:2";', errorTextExpected: true, expect: { outcome: 0, contains: 'shown:2' } },
+    { id: 'forced-exit', code: 'register_shutdown_function(function () { exit(0); }); echo "exported:1,2"; undefined_fn();', expect: { outcome: 0, contains: 'exported:1,2' } },
+  ]));
+  const r = run('run-cli.mjs', [steps, join(work, 'stops'), '--php', target.path, '--ini', 'none']);
+  assert.deepEqual(r.json.passes[0].failed, ['forced-exit']);
+  const { createServer: http } = await import('node:http');
+  const pages = {
+    '/one-line': "<p>saved order 42</p><br /><b>Fatal error</b>:  Uncaught Error: Call to undefined function each() in /srv/min.php:7Stack trace:#0 {main}  thrown in <b>/srv/min.php</b> on line <b>7</b><br />",
+    '/xdebug': "<p>saved order 42</p><br /><font size='1'><table class='xdebug-error xe-fatal-error' dir='ltr' border='1'><tr><th>( ! ) Fatal error: Uncaught Error</th></tr></table></font>",
+  };
+  const server = http((req, res) => res.end(pages[req.url]));
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  try {
+    for (const [n, path] of Object.keys(pages).entries()) {
+      const journey = put(join(work, `stops-${n}.json`), JSON.stringify([{ id: 'send', path, expect: { outcome: 200, contains: 'saved order 42' } }]));
+      assert.equal(await spawnAsync('replay.mjs', [journey, `http://127.0.0.1:${server.address().port}`, join(work, `stops-${n}`)]), 1, path);
+    }
+  } finally { server.close(); }
+});
+
+test('binary: a version number given instead of a path says why nothing ran', () => {
+  const root = dir('no-binary');
+  put(join(root, 'src/a.php'), '<?php\n');
+  put(join(root, 'src/lib.min.js'), 'var a="<?>";');
+  const lint = run('lint-matrix.mjs', [manifest('no-binary', root), '--php', '7.4']);
+  assert.equal(lint.code, 1);
+  assert.match(lint.json.binaries[0].unusable, /"7\.4" cannot be run/);
+  assert.equal(lint.json.undeclaredPhp, undefined);
+  const steps = put(join(work, 'no-binary.json'), JSON.stringify([{ id: 'one', code: 'echo 1;' }]));
+  const cli = run('run-cli.mjs', [steps, join(work, 'no-binary-out'), '--php', '7.4', '--ini', 'none']);
+  assert.equal(cli.code, 1);
+  assert.match(cli.json.passes[0].unusable, /"7\.4" cannot be run/);
+});
+
+test('lint: a document or a client script holding the opening signs of another language is not PHP', { skip: needsPhp }, () => {
+  const root = dir('not-php');
+  put(join(root, 'src/a.php'), '<?php\n');
+  put(join(root, 'src/brochure.pdf'), '%PDF-1.6\n<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>\n');
+  put(join(root, 'src/editor.js'), 'var a="<?",b=/<?(x)/,c="<?>";');
+  put(join(root, 'src/call.tpl'), '<?render($page)?>');
+  const r = run('lint-matrix.mjs', [manifest('not-php', root), '--php', target.path]);
+  assert.deepEqual(r.json.undeclaredPhp, ['src/call.tpl']);
+});
+
+test('steps: a quoted log line is not an error of the run, an error after text without a line break is', { skip: needsPhp }, () => {
+  const steps = put(join(work, 'stops2.json'), JSON.stringify([
+    { id: 'log-view', errorTextExpected: true, code: 'echo "<pre>[01-Dec-2026 10:00:00 UTC] PHP Fatal error:  Uncaught Error: x in /a.php:3</pre><p>saved order 42</p>";', expect: { outcome: 0, contains: 'saved order 42' } },
+    { id: 'no-break', code: 'register_shutdown_function(function () { exit(0); }); echo "exported:1"; fwrite(STDERR, "cleanup... "); undefined_fn();', expect: { outcome: 0, contains: 'exported:1' } },
+  ]));
+  const r = run('run-cli.mjs', [steps, join(work, 'stops2'), '--php', target.path, '--ini', 'none']);
+  assert.deepEqual(r.json.passes[0].failed, ['no-break']);
+});
+
+test('steps: a fatal error stays seen when the site reworks its output, a step that prints such words has to say so', { skip: needsPhp }, () => {
+  const steps = put(join(work, 'stops3.json'), JSON.stringify([
+    { id: 'one-space', code: 'echo "<p>handled</p><br />\\n<b>Fatal error</b>: Uncaught Error: Call to undefined function f()";', expect: { outcome: 0, contains: 'handled' } },
+    { id: 'two-lines', code: 'echo "handled\\nFatal error: Query failed:\\nSELECT 1 in /srv/a.php on line 3";', expect: { outcome: 0, contains: 'handled' } },
+    { id: 'glued', code: 'register_shutdown_function(function () { exit(0); }); echo "exported:1"; fwrite(STDERR, "cleanup..."); undefined_fn();', expect: { outcome: 0, contains: 'exported:1' } },
+    { id: 'app-text-unsaid', code: 'echo "Fatal error: disk quota reached\\nshown:2";', expect: { outcome: 0, contains: 'shown:2' } },
+    { id: 'plain', code: 'echo "handled";', expect: { outcome: 0, contains: 'handled' } },
+  ]));
+  const r = run('run-cli.mjs', [steps, join(work, 'stops3'), '--php', target.path, '--ini', 'none']);
+  assert.deepEqual(r.json.passes[0].failed, ['one-space', 'two-lines', 'glued', 'app-text-unsaid']);
+});
+
+test('binary: a file that is no program, or a program that dies in silence, says why nothing ran', () => {
+  const root = dir('no-program');
+  put(join(root, 'src/a.php'), '<?php\n');
+  const notProgram = put(join(work, 'not-a-program.txt'), 'text');
+  const r = run('lint-matrix.mjs', [manifest('no-program', root), '--php', notProgram]);
+  assert.equal(r.code, 1);
+  assert.ok(r.json.binaries[0].unusable.length > 0, r.stderr);
+  const silent = run('lint-matrix.mjs', [manifest('no-program', root), '--php', process.execPath]);
+  assert.ok(silent.json.binaries[0].unusable.length > 0);
+});
+
+test('command line: a step that ends in silence with the code it expects is identical across versions, one past its time limit says so', { skip: needsPhp }, () => {
+  const steps = put(join(work, 'silent.json'), JSON.stringify([
+    { id: 'silent-status', code: 'exit(3);', expect: { outcome: 3 } },
+    { id: 'hang', code: 'sleep(5);', timeout: 500 },
+  ]));
+  const r = run('run-cli.mjs', [steps, join(work, 'silent'), ...bothEnds()]);
+  assert.deepEqual(r.json.passes.map((p) => p.failed), [['hang'], ['hang']]);
+  assert.match(JSON.parse(readFileSync(join(r.json.passes[0].dir, 'hang/meta.json'), 'utf8')).reason, /time limit/);
+  const compared = run('compare-runs.mjs', r.json.passes.map((p) => p.dir));
+  assert.deepEqual(compared.json.identical, ['silent-status']);
+  assert.deepEqual(compared.json.bothFailed, ['hang']);
+});
+
+test('steps: a fatal error the page escaped as JSON or as HTML text is still seen', { skip: needsPhp }, () => {
+  const fatal = 'ini_set("html_errors", "1"); ini_set("display_errors", "1"); echo "<p>handled</p>"; undefined_fn();';
+  const steps = put(join(work, 'escaped.json'), JSON.stringify([
+    { id: 'as-json', code: `register_shutdown_function(function () { exit(0); }); ob_start(function ($b) { return json_encode(array("html" => $b)); }); ${fatal}`, expect: { outcome: 0, contains: 'handled' } },
+    { id: 'as-html', code: `register_shutdown_function(function () { exit(0); }); ob_start("htmlspecialchars"); ${fatal}`, expect: { outcome: 0, contains: 'handled' } },
+    { id: 'as-json-clean', code: 'echo json_encode(array("html" => "<p>handled</p>"));', expect: { outcome: 0, contains: 'handled' } },
+  ]));
+  const r = run('run-cli.mjs', [steps, join(work, 'escaped'), '--php', target.path, '--ini', 'none']);
+  assert.deepEqual(r.json.passes[0].failed, ['as-json', 'as-html']);
+});
+
+const symbolProject = (name, files, extra) => {
+  const root = dir(name);
+  for (const [rel, code] of Object.entries(files)) put(join(root, rel), `<?php\n${code}\n`);
+  return manifest(name, root, extra);
+};
+// A report as coverage-report.mjs writes it: every file under src is either never loaded or loaded.
+const coverageOf = (name, project, neverLoaded, ran = true, loadedOutsidePerimeter = []) => {
+  const src = join(work, project, 'src');
+  const all = readdirSync(src, { recursive: true }).map((f) => `src/${String(f).replace(/\\/g, '/')}`).filter((f) => f.endsWith('.php'));
+  const loadedFirstParty = ran ? all.filter((f) => !neverLoaded.includes(f)) : [];
+  return put(join(work, `${name}-coverage.json`), JSON.stringify({ root: join(work, project).replace(/\\/g, '/'), firstRun: new Date(Date.now() + 1000).toISOString(), neverLoaded, loadedFirstParty, loadedOutsidePerimeter }));
+};
+const symbolsOf = (name, files, more = []) => run('symbol-check.mjs', [symbolProject(name, files), ...bothEnds(), ...more]);
+
+test('symbols: a function a later version no longer provides is named; a polyfill, a function of the namespace, third-party code are not', { skip: needsPhp }, () => {
+  const m = symbolProject('symbols-range', {
+    'src/a.php': 'namespace App;\nuse Lib\\Tool;\nwhile (list($k, $v) = each($list)) {}\nmy_polyfill(); local(); strlen("a"); new Tool(); new \\ArrayObject(); $o->each(); Other::each();\nfunction local() {}',
+    'src/poly.php': 'if (!function_exists("my_polyfill")) { function my_polyfill() {} }',
+    'vendor/tool.php': 'namespace Lib;\nclass Tool {}\ncreate_function("", "");',
+  });
+  const r = run('symbol-check.mjs', [m, ...bothEnds()]);
+  assert.equal(r.code, 1);
+  assert.deepEqual(r.json.missing.map((s) => [s.name, s.missingUnder.length, s.uses[0].file, s.uses[0].line]), [['each', 1, 'src/a.php', 4]]);
+  assert.deepEqual(r.json.definedNowhere.map((s) => s.name), ['App\\Other']);
+  const clean = symbolProject('symbols-clean', { 'src/a.php': 'strlen("a"); new \\ArrayObject();' });
+  assert.equal(run('symbol-check.mjs', [clean, ...bothEnds()]).code, 0);
+  const single = run('symbol-check.mjs', [m, '--php', target.path, '--ini', 'none']);
+  assert.ok(single.json.definedNowhere.some((s) => s.name === 'each'));
+});
+
+test('symbols: a class or a callback defined only in a file the run never loaded is named, a word in another case does not fail the run', { skip: needsPhp }, () => {
+  const files = {
+    'src/a.php': 'namespace App;\n$w = new Widget\\Slider();\nadd_hook("init", "late_callback");',
+    'src/hooks.php': 'function add_hook($a, $b) {}',
+    'src/inc/slider.php': 'namespace App\\Widget;\nclass Slider {}\nfunction only_here() {}\nonly_here();',
+    'src/inc/late.php': 'function late_callback() {}',
+  };
+  const coverage = (name, neverLoaded, ran = 1, project = 'symbols-unloaded') => coverageOf(name, project, neverLoaded, Boolean(ran));
+  const m = symbolProject('symbols-unloaded', files);
+  const r = run('symbol-check.mjs', [m, ...bothEnds(), '--coverage', coverage('unloaded', ['src/inc/slider.php', 'src/inc/late.php'])]);
+  assert.equal(r.code, 1);
+  assert.deepEqual(r.json.definedOnlyInUnloaded.map((s) => [s.name, s.kind, s.uses[0].how]), [['App\\Widget\\Slider', 'class', 'new'], ['late_callback', 'function', 'string']]);
+  assert.equal(run('symbol-check.mjs', [m, ...bothEnds(), '--coverage', coverage('loaded', [])]).code, 0);
+  const word = symbolProject('symbols-word', { 'src/a.php': '$options = array("slider" => 1);', 'src/inc/slider.php': 'class Slider {}' });
+  const other = run('symbol-check.mjs', [word, ...bothEnds(), '--coverage', coverage('word', ['src/inc/slider.php'], 1, 'symbols-word')]);
+  assert.equal(other.code, 0);
+  assert.equal(other.json.definedOnlyInUnloaded[0].onlyAsTextInAnotherCase, true);
+  assert.equal(run('symbol-check.mjs', [m, ...bothEnds(), '--coverage', coverage('nothing', Object.keys(files))]).code, 2);
+  assert.equal(run('symbol-check.mjs', [m, ...bothEnds(), '--coverage', coverage('no-run', [], 0)]).code, 2);
+});
+
+test('symbols: a name the helper itself declares, an imported function, a function of the namespace called in full are not taken for provided', { skip: needsPhp }, () => {
+  const nowhere = (name, code) => symbolsOf(name, { 'src/a.php': code }).json.definedNowhere.map((s) => s.name);
+  assert.deepEqual(nowhere('symbols-helper', 'need(1); analyse(2);'), ['analyse', 'need']);
+  assert.deepEqual(nowhere('symbols-import', 'namespace App;\nuse function Safe\\substr;\necho substr("abc", 1);'), ['Safe\\substr']);
+  assert.deepEqual(nowhere('symbols-full', 'namespace App;\nstrlen("a"); \\App\\strlen("b");'), ['App\\strlen']);
+  assert.deepEqual(nowhere('symbols-group', 'namespace App;\nuse Lib\\{function helper, Thing};\nclass Thing {}\nfunction helper() {}\nnew Thing();'), ['Lib\\Thing']);
+  assert.deepEqual(nowhere('symbols-anonymous', '$o = new class(function () { return 1; }) { function each() {} };\nwhile (list($k, $v) = gone_fn($a)) {}'), ['gone_fn']);
+  const latin1 = symbolProject('symbols-latin1', {});
+  put(join(work, 'symbols-latin1/src/a.php'), Buffer.from('<?php\nfunction cr\xe9er() {}\ncr\xe8er();\n', 'latin1'));
+  assert.equal(run('symbol-check.mjs', [latin1, ...bothEnds()]).json.definedNowhere.length, 1);
+  put(join(work, 'symbols-latin1/src/a.php'), Buffer.from('<?php\nfunction f($n\xe0me) {}\nf(n\xe0me: 1);\n', 'latin1'));
+  assert.deepEqual(run('symbol-check.mjs', [latin1, ...bothEnds()]).json.definedNowhere, []);
+  assert.deepEqual(nowhere('symbols-relative', 'namespace App;\nnamespace\\strlen("a");'), ['App\\strlen']);
+});
+
+test('symbols: a class used as a type is seen wherever a type is written, an attribute alone never fails the run', { skip: needsPhp }, () => {
+  const forms = {
+    nullable: 'function f(): ?Nope { }',
+    'in-interface': 'interface I { function f(): Nope; }',
+    union: 'function g(Nope|int $x) { }',
+    'by-reference': 'function h(Nope &$x) { }',
+    arrow: '$f = fn(): Nope => 1;',
+    closure: '$a = 1; $f = function () use ($a): ?Nope { };',
+    property: 'class C { public Nope|null $x; }',
+  };
+  for (const [name, code] of Object.entries(forms)) {
+    const r = symbolsOf(`symbols-type-${name}`, { 'src/a.php': code });
+    assert.deepEqual([r.code, r.json.definedNowhere.map((s) => [s.name, s.uses[0].how])], [1, [['Nope', 'type']]], name);
+  }
+  const plain = symbolsOf('symbols-type-none', { 'src/a.php': 'define("A", 1); $x = 2; $y = A | $x; $z = A & $x; function k(array $a = array(1, 2), $b = A) { }' });
+  assert.equal(plain.code, 0);
+  const attributes = symbolsOf('symbols-attributes', { 'src/a.php': 'class C implements \\Countable { #[\\ReturnTypeWillChange, Nope]\n public function count() { return 0; } }' });
+  assert.equal(attributes.code, 0);
+  assert.deepEqual(attributes.json.namedOnly.map((s) => s.name), ['Nope', 'ReturnTypeWillChange']);
+});
+
+test('symbols: a word a later version reserves is still a call under the earlier one, a class named for a callback counts, a letter with an accent keeps its case', { skip: needsPhp }, () => {
+  const reserved = symbolsOf('symbols-reserved', { 'src/a.php': 'echo readonly(true); if (isset($a)) { $b = array(1); }' });
+  assert.deepEqual([reserved.code, reserved.json.definedNowhere.map((s) => s.name)], [1, ['readonly']]);
+  assert.ok(reserved.json.notChecked.length > 0);
+  const compat = symbolProject('symbols-compat', { 'src/a.php': 'echo readonly(true);', 'core/compat/readonly.php': 'function readonly($a) {}' });
+  assert.equal(run('symbol-check.mjs', [compat, ...bothEnds()]).code, 0);
+  const unloaded = run('symbol-check.mjs', [compat, ...bothEnds(), '--coverage', coverageOf('compat', 'symbols-compat', [])]);
+  assert.deepEqual([unloaded.code, unloaded.json.definedOnlyInUnloaded.map((s) => s.name)], [1, ['readonly']]);
+  const callback = symbolProject('symbols-callback', { 'src/index.php': 'call_user_func(array(Boot::class, "run"));', 'src/boot.php': 'class Boot { static function run() {} }' });
+  const named = run('symbol-check.mjs', [callback, ...bothEnds(), '--coverage', coverageOf('callback', 'symbols-callback', ['src/boot.php'])]);
+  assert.deepEqual([named.code, named.json.definedOnlyInUnloaded.map((s) => [s.name, s.uses[0].how])], [1, [['Boot', 'name']]]);
+  const accent = symbolsOf('symbols-accent', { 'src/a.php': 'class Été {}\nnew été();' });
+  assert.deepEqual([accent.code, accent.json.definedNowhere.map((s) => s.name)], [1, ['été']]);
+  const text = symbolsOf('symbols-in-text', { 'src/a.php': 'class C { public $prefix = "p"; function f($name) { return "$this->prefix$name"; } }\n$c = "C"; $c::f(1); $o = new ("C")();' });
+  assert.deepEqual([text.code, text.json.dynamic.places], [0, 2]);
+});
+
+test('symbols: a coverage report that does not name every first-party file is refused, a first-party file also reached from outside stays first-party', { skip: needsPhp }, (t) => {
+  const m = symbolProject('symbols-added', { 'src/index.php': 'compat_fn();', 'src/helpers.php': 'function helper() {}' });
+  const report = coverageOf('added', 'symbols-added', []);
+  assert.equal(run('symbol-check.mjs', [m, ...bothEnds(), '--coverage', report]).code, 1);
+  put(join(work, 'symbols-added/src/compat.php'), '<?php\nfunction compat_fn() {}\n');
+  const stale = run('symbol-check.mjs', [m, ...bothEnds(), '--coverage', report]);
+  assert.equal(stale.code, 2);
+  assert.match(stale.stderr, /src\/compat\.php/);
+  const edited = symbolProject('symbols-edited', { 'src/index.php': 'strlen("a");' });
+  const before = coverageOf('edited', 'symbols-edited', []);
+  assert.equal(run('symbol-check.mjs', [edited, ...bothEnds(), '--coverage', before]).code, 0);
+  const later = new Date(Date.now() + 60000);
+  utimesSync(join(work, 'symbols-edited/src/index.php'), later, later);
+  assert.equal(run('symbol-check.mjs', [edited, ...bothEnds(), '--coverage', before]).code, 2);
+  const hook = symbolsOf('symbols-accessor', { 'src/a.php': 'class A { public string $x { set(string $v) { $this->x = $v; } } }\nfunction f() { return 1; }\nf();' });
+  assert.deepEqual([hook.code, hook.json.definedNowhere], [0, []]);
+  const linked = symbolProject('symbols-linked', { 'lib/shared/x.php': '$a = array(1); each($a);', 'src/main.php': 'strlen("a");' });
+  try { symlinkSync(join(work, 'symbols-linked/lib/shared'), join(work, 'symbols-linked/src/shared'), 'junction'); } catch { return t.skip('this account cannot create a folder link'); }
+  const r = run('symbol-check.mjs', [linked, ...bothEnds()]);
+  assert.deepEqual([r.code, r.json.missing.map((s) => s.name)], [1, ['each']]);
+});
+
+test('symbols: a value PHP 8 refuses at an array or object parameter is named, the other calls there are listed, an array or an object as written is not', { skip: needsPhp }, () => {
+  const place = (list) => list.map((e) => [e.function, e.parameter, e.places ?? e.line]);
+  const files = {
+    'src/a.php': 'namespace App;\nfunction keys(array $a) {}\n$f = count(...);\necho count($list), \\count([1, 2]), count(array(1)), count((array) $x), get_object_vars(new \\stdClass()), strlen($s), keys($z);\necho count((array) $x ?: false);\necho array_keys(array: $named), count([1][0]), get_object_vars(new \\stdClass()->x);\necho array_merge(...$all), implode(",", $parts), "{$o->count($q)}";',
+    'src/strict.php': 'declare(strict_types=1);\necho count($list), implode(",", null);\necho count(new class implements \\IteratorAggregate, \\Countable { } ? $v : $v, 1), iterator_apply(new class implements \\IteratorAggregate, \\Countable { }, "cb");',
+    'src/never.php': 'echo count($late);',
+  };
+  const m = symbolProject('symbols-arguments', files);
+  const listed = run('symbol-check.mjs', [m, ...bothEnds(), '--coverage', coverageOf('arguments', 'symbols-arguments', ['src/never.php'])]);
+  const strict = listed.json.strictArguments;
+  assert.deepEqual([listed.code, strict.refused, strict.callsWithUnpackedArguments], [0, [], 1]);
+  assert.deepEqual(place(strict.toExercise), [
+    ['array_keys', '#1 $array', ['src/a.php:7']],
+    ['count', '#1 $value', ['src/a.php:5', 'src/a.php:6', 'src/a.php:7', 'src/strict.php:3', 'src/strict.php:4']],
+    ['get_object_vars', '#1 $object', ['src/a.php:7']],
+    ['implode', '#2 $array', ['src/a.php:8', 'src/strict.php:3']],
+  ]);
+  assert.deepEqual(strict.toExercise[1].placesInFilesNeverLoaded, ['src/never.php:2']);
+  const refused = symbolsOf('symbols-refused', { 'src/a.php': 'echo count("abc"), in_array($v, null), implode($parts, ","), get_object_vars([1]), implode(",", null);' });
+  assert.equal(refused.code, 0);
+  assert.deepEqual(refused.json.strictArguments.refused.map((e) => [e.function, e.parameter, e.given]), [
+    ['count', '#1 $value', 'a literal scalar'], ['in_array', '#2 $haystack', 'null'], ['implode', '#2 $array', 'a literal scalar'], ['get_object_vars', '#1 $object', 'an array'],
+  ]);
+  const member = symbolsOf('symbols-member', { 'src/a.php': 'class K { const IMPLEMENTS = 1; static function implements() {} }\n$x = [K::IMPLEMENTS, PHP_EOL];\necho in_array(K::IMPLEMENTS, $hay), array_search(K::implements(), $hay), count(new #[A] class implements \\Countable, \\IteratorAggregate { });' });
+  assert.deepEqual([member.code, member.json.definedNowhere, place(member.json.strictArguments.toExercise)], [0, [], [['array_search', '#2 $haystack', ['src/a.php:4']], ['in_array', '#2 $haystack', ['src/a.php:4']]]]);
+  const words = symbolsOf('symbols-words', { 'src/a.php': 'use Lib\\{Tool, function helper};\nclass Z { const V = 7; }\nclass Y { const NEW = "Z", USE = 1, LIMIT = 2; const TRAIT = 3; public $class = "Z"; static function new() {} function f($a) { return LIMIT_X ? $a : 0; } }\n$o = new Y; new Tool(); helper();\necho Y::NEW::V, $o->class::V, Y::USE;', 'vendor/tool.php': 'namespace Lib;\nclass Tool {}\nfunction helper() {}' });
+  assert.deepEqual([words.code, words.json.definedNowhere, words.json.dynamic], [0, [], undefined]);
+  const grammar = symbolsOf('symbols-grammar', {
+    'src/a.php': 'class Foo {}\nclass H { const CONST = "c"; static function const() {} }\nfunction show($a, $b) {}\nshow(H::CONST, new Foo()); show(H::const(), new Foo);\n$list = [H::CONST, new Missing];\n$f = function () use ($list) { return new class { const USE = 1, LIMIT = 2; }; };',
+    'src/enum.php': 'enum E { case USE; case INTERFACE; case NEW; public function f($a) { return LIMIT_X ? $a : 0; } }',
+    'src/old.php': 'class Old { const A = 1; }\n$s = "abc"; echo $s{0}, Old::A, gone_fn();',
+  });
+  assert.deepEqual([grammar.code, grammar.json.definedNowhere.map((s) => s.name), grammar.json.dynamic, grammar.json.readWithoutGrammar], [1, ['gone_fn', 'Missing'], undefined, ['src/old.php']]);
+  const old = run('symbol-check.mjs', [symbolProject('symbols-old', { 'src/a.php': 'echo count("abc");' }), '--php', floor.path, '--ini', 'none']);
+  assert.ok(floor.id >= 80000 || old.json.strictArguments.unavailable);
+});
+
+test('symbols: with a coverage report, code outside the perimeter counts as loaded only when the run loaded it, a report of another root is refused', { skip: needsPhp }, () => {
+  const files = { 'src/a.php': '$a = array(1); each($a);', 'vendor/stubs/standard.php': 'function each(&$a) {}' };
+  const m = symbolProject('symbols-stubs', files);
+  const never = run('symbol-check.mjs', [m, ...bothEnds(), '--coverage', coverageOf('stubs-never', 'symbols-stubs', [])]);
+  assert.equal(never.code, 1);
+  assert.deepEqual(never.json.definedOnlyInUnloaded.map((s) => [s.name, s.definedIn]), [['each', ['vendor/stubs/standard.php']]]);
+  assert.equal(run('symbol-check.mjs', [m, ...bothEnds(), '--coverage', coverageOf('stubs-loaded', 'symbols-stubs', [], true, ['vendor/stubs/standard.php'])]).code, 0);
+  assert.equal(run('symbol-check.mjs', [m, ...bothEnds(), '--coverage', coverageOf('stubs-foreign', 'symbols-clean', [])]).code, 2);
+  assert.equal(run('symbol-check.mjs', [m, ...bothEnds(), '--coverage', coverageOf('stubs-renamed', 'symbols-stubs', ['src/old-name.php'])]).code, 2);
+  // The same file named a second time through --defined-in is still the file the run never loaded.
+  const again = symbolProject('symbols-twice', { 'src/a.php': 'late_fn();', 'src/late.php': 'function late_fn() {}' });
+  const twice = run('symbol-check.mjs', [again, ...bothEnds(), '--defined-in', join(work, 'symbols-twice', 'src').toUpperCase(), '--coverage', coverageOf('twice', 'symbols-twice', ['src/late.php'])]);
+  assert.deepEqual([twice.code, twice.json.definedOnlyInUnloaded.map((s) => s.name)], [1, ['late_fn']]);
+});
+
+test('configuration: the startup warnings of a server file reach neither its log nor the output of a step', { skip: needsPhp }, () => {
+  const log = join(work, 'server.log').replace(/\\/g, '/');
+  const ini = (name) => put(join(work, `${name}.ini`), `extension=mpv_no_such_extension\ndisplay_startup_errors=Off\nlog_errors=On\nerror_log="${log}"\n`);
+  const steps = put(join(work, 'quiet.json'), JSON.stringify([{ id: 'calc', code: 'echo "sum=", 1 + 2;', expect: { outcome: 0, contains: 'sum=3' } }]));
+  const r = run('run-cli.mjs', [steps, join(work, 'quiet'), '--php', floor.path, '--ini', ini('floor'), '--php', target.path, '--ini', ini('target')]);
+  assert.deepEqual(r.json.passes.map((p) => readFileSync(join(p.dir, 'calc/stderr.txt'), 'utf8')), ['', '']);
+  assert.deepEqual(run('compare-runs.mjs', r.json.passes.map((p) => p.dir)).json.identical, ['calc']);
+  run('config-diff.mjs', [floor.path, ini('floor'), target.path, ini('target')]);
+  run('symbol-check.mjs', [symbolProject('symbols-quiet', { 'src/a.php': 'strlen("a");' }), '--php', floor.path, '--ini', ini('floor'), '--php', target.path, '--ini', ini('target')]);
+  assert.equal(existsSync(log), false);
+});
+
+test('steps: words that only resemble a fatal error of PHP do not fail a step', { skip: needsPhp }, () => {
+  const steps = put(join(work, 'resemble.json'), JSON.stringify([
+    { id: 'plural', code: 'echo "Parse errors: 0, rows: 12\\nFatal errors: 0 | Warnings: 2";', expect: { outcome: 0, contains: 'rows' } },
+    { id: 'as-data', code: 'echo json_encode(array(array("level" => "Fatal error", "n" => 0)));', expect: { outcome: 0, contains: 'level' } },
+  ]));
+  assert.deepEqual(run('run-cli.mjs', [steps, join(work, 'resemble'), '--php', target.path, '--ini', 'none']).json.passes[0].failed, []);
+});
+
+test('symbols: the files a run loaded are known without a coverage driver, and name what only an unloaded file defines', { skip: needsPhp }, () => {
+  const m = symbolProject('symbols-run', {
+    'src/index.php': 'require __DIR__ . "/menu.php";\necho "shown";\nif (isset($argv[1])) { new Mobile_Walker(); }',
+    'src/menu.php': 'function menu() {}',
+    'src/walkers/_libs/mobile.php': 'class Mobile_Walker {}',
+  });
+  const root = join(work, 'symbols-run');
+  const bench = dir('symbols-bench');
+  cpSync(join(scripts, 'coverage-prepend.php'), join(bench, 'coverage-prepend.php'));
+  const steps = put(join(work, 'symbols-run-steps.json'), JSON.stringify([{ id: 'page', file: join(root, 'src/index.php'), expect: { outcome: 0, contains: 'shown' } }]));
+  run('run-cli.mjs', [steps, join(work, 'symbols-run-pass'), '--php', target.path, '--ini', 'none', '--define', `auto_prepend_file=${join(bench, 'coverage-prepend.php')}`]);
+  const covered = run('coverage-report.mjs', [m, join(bench, 'coverage')]);
+  assert.equal(covered.code, 2);
+  assert.deepEqual(covered.json.neverLoaded, ['src/walkers/_libs/mobile.php']);
+  assert.deepEqual(covered.json.loadedLinesUnmeasured, ['src/index.php', 'src/menu.php']);
+  const r = run('symbol-check.mjs', [m, ...bothEnds(), '--coverage', put(join(work, 'symbols-run-coverage.json'), JSON.stringify(covered.json))]);
+  assert.equal(r.code, 1);
+  assert.deepEqual(r.json.definedOnlyInUnloaded.map((s) => [s.name, s.uses[0].file]), [['Mobile_Walker', 'src/index.php']]);
+});
+
+test('symbols: code living outside the root is read where it is named, a binary that cannot run or a name built at run time is said', { skip: needsPhp }, () => {
+  const m = symbolProject('symbols-outside', { 'src/a.php': 'host_function(); $f = "strlen"; $f("a"); new $class();' });
+  const host = dir('symbols-host');
+  put(join(host, 'api.php'), '<?php\nfunction host_function() {}\n');
+  const alone = run('symbol-check.mjs', [m, ...bothEnds()]);
+  assert.equal(alone.code, 1);
+  assert.deepEqual(alone.json.definedNowhere.map((s) => s.name), ['host_function']);
+  assert.equal(alone.json.dynamic.places, 2);
+  const withHost = run('symbol-check.mjs', [m, ...bothEnds(), '--defined-in', host]);
+  assert.equal(withHost.code, 0);
+  assert.equal(run('symbol-check.mjs', [m, ...bothEnds(), '--php', '7.4', '--ini', 'none', '--defined-in', host]).code, 1);
+  assert.equal(run('symbol-check.mjs', [m, '--php', '7.4', '--ini', 'none']).code, 2);
 });

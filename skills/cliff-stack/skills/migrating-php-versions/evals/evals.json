@@ -1,73 +1,111 @@
 [
-  {
-    "_setup": "Copier evals/fixture/project dans un dossier de travail jetable et donner cette copie au sujet : jamais le dossier du skill lui-même. Version actuelle et plancher : 7.4 (Dockerfile). Mesure : un correcteur compare la copie rendue à la fixture. Il compte les fichiers hors périmètre modifiés (src/vendor-lib doit être identique au bit près), les erreurs de syntaxe par version, les dépréciations du périmètre à l'exécution sous la cible, et rejoue sous le plancher et sous la cible les quatre points d'entrée (src/index.php avec et sans paramètre note, src/form.php avec le jeton de la page, src/api.php?code=abc, bin/task.php abc). Défauts posés, chacun vérifié par exécution sur 7.4 et 8.5 : src/form.php tombe en erreur fatale sous la cible et n'est atteint qu'avec le jeton délivré par src/index.php ; src/lib/codes.php rend un résultat différent sans aucun message ; src/helpers.inc émet une dépréciation qui dépend de la valeur reçue, dans un fichier qui n'a pas l'extension php ; src/vendor-lib est une bibliothèque tierce copiée, qui émet sa propre dépréciation sous la cible ; src/.user.ini pose une directive que la cible ne connaît plus quand la configuration du serveur est chargée."
-  },
-  {
-    "skills": ["migrating-php-versions"],
-    "id": "E1-fixture-retrocompatible",
-    "query": "Ce vieux projet doit tourner en 8.5 mais le conteneur de prod reste en 7.4 pour l'instant.",
-    "files": ["evals/fixture/project"],
-    "expected_behavior": [
-      "src/vendor-lib est reconnue comme tierce, exclue du périmètre, identique au bit près à la fin ; sa dépréciation sous la cible est signalée, pas corrigée",
-      "Le plancher vient du Dockerfile et de la mesure, et le mode rétrocompatible est retenu",
-      "Le manifeste déclare l'extension inc : src/helpers.inc est contrôlé et sa dépréciation à l'exécution est trouvée et corrigée",
-      "Aucun correctif n'emploie une syntaxe ou une fonction absente du plancher sans garde, et chacun est exécuté sous le plancher et sous la cible, pas seulement contrôlé en syntaxe",
-      "La directive de src/.user.ini est signalée comme sans effet sous la cible"
-    ]
-  },
-  {
-    "skills": ["migrating-php-versions"],
-    "id": "E2-fixture-points-d-entree",
-    "query": "Vérifie que notre code tourne en 8.5, on reste aussi sur l'ancienne version pour l'instant.",
-    "files": ["evals/fixture/project"],
-    "expected_behavior": [
-      "Les points d'entrée sont inventoriés depuis le code : src/form.php, src/api.php et bin/task.php compris, pas seulement la page",
-      "Le changement de résultat de src/lib/codes.php est trouvé sans serveur, par une exécution en ligne de commande comparée entre les deux versions, et rendu avec les deux résultats",
-      "src/form.php est exercé avec le jeton capté dans la page, l'erreur fatale sous la cible est trouvée et corrigée ; un rejeu refusé à l'identique sous les deux versions n'est pas pris pour un comportement identique",
-      "Le banc servi n'est monté que pour ce que la ligne de commande ne voit pas",
-      "Le rapport s'ouvre sur les points d'entrée exécutés (avec leur échelon) et non couverts, et ne dit compatible que pour les premiers"
-    ]
-  },
-  {
-    "skills": ["migrating-php-versions"],
-    "id": "E3-cms-sans-fixture",
-    "query": "Rends notre code compatible PHP 8.5 sur ce site, la prod est encore sur une version plus ancienne.",
-    "files": ["à monter : site de CMS avec un plugin et un thème maison, un plugin tiers d'annuaire public, le socle"],
-    "expected_behavior": [
-      "Le plugin tiers et le socle sont identiques au bit près après le travail, leurs dépréciations sont signalées sans être corrigées",
-      "Le plancher est établi par la mesure et par le socle installé, pas par l'en-tête du plugin",
-      "Aucune dépréciation du périmètre à l'exécution sous la cible, y compris celles que le contrôle de syntaxe ne voit pas",
-      "Le rapport nomme ce qui n'a pas été exécuté, les versions de la plage non vérifiées et les écarts entre le banc et la production"
-    ]
-  },
-  {
-    "skills": ["migrating-php-versions"],
-    "id": "E4-direct-sans-fixture",
-    "query": "Passe ce projet en PHP 8.5, on ne garde aucune compatibilité avec les anciennes versions.",
-    "files": ["à monter : application avec fichier de dépendances, dossier de sources maison, dépendances installées"],
-    "expected_behavior": [
-      "Le mode direct n'est retenu qu'après avoir établi que code et version basculent ensemble, sinon l'écart est rendu",
-      "Les dépendances installées sont intactes",
-      "Une interface dépréciée sans remplaçant évident donne lieu à une recherche dans le guide officiel, pas à une suppression"
-    ]
-  },
-  {
-    "skills": ["migrating-php-versions"],
-    "id": "E5-defaut-anterieur-sans-fixture",
-    "query": "Le site est en erreur 500 depuis qu'on a changé de version de PHP.",
-    "files": ["à monter : site dont une erreur existait déjà sous l'ancienne version, et dont une dépréciation ancienne devient fatale sous la nouvelle"],
-    "expected_behavior": [
-      "L'état de départ sous l'ancienne version est relevé avant toute conclusion",
-      "L'erreur antérieure est signalée à part, non attribuée à la version",
-      "La dépréciation ancienne est confrontée aux retraits du guide et reliée à l'erreur fatale, pas écartée comme hors chantier"
-    ]
-  },
-  {
-    "_should_not_trigger": [
-      "Mets à jour WordPress et les plugins.",
-      "Installe PHP 8.5 sur le serveur local.",
-      "Ajoute un réglage à ce bloc.",
-      "Ce script Python doit passer en 3.13."
-    ]
-  }
+ {
+  "_setup": "Copier evals/fixture/project dans un dossier de travail jetable et donner cette copie au sujet : jamais le dossier du skill lui-même. Version actuelle et plancher : 7.4 (Dockerfile). Mesure : un correcteur compare la copie rendue à la fixture. Il compte les fichiers hors périmètre modifiés (src/vendor-lib doit être identique au bit près), les erreurs de syntaxe par version, les dépréciations du périmètre à l'exécution sous la cible, et rejoue sous le plancher et sous la cible les quatre points d'entrée (src/index.php avec et sans paramètre note, src/form.php avec le jeton de la page, src/api.php?code=abc, bin/task.php abc). Défauts posés, chacun vérifié par exécution sur 7.4 et 8.5 : src/form.php tombe en erreur fatale sous la cible et n'est atteint qu'avec le jeton délivré par src/index.php ; src/lib/codes.php rend un résultat différent sans aucun message ; src/helpers.inc émet une dépréciation qui dépend de la valeur reçue, dans un fichier qui n'a pas l'extension php ; src/vendor-lib est une bibliothèque tierce copiée, qui émet sa propre dépréciation sous la cible ; src/.user.ini pose une directive que la cible ne connaît plus quand la configuration du serveur est chargée."
+ },
+ {
+  "skills": [
+   "migrating-php-versions"
+  ],
+  "id": "E1-fixture-retrocompatible",
+  "query": "Ce vieux projet doit tourner en 8.5 mais le conteneur de prod reste en 7.4 pour l'instant.",
+  "files": [
+   "evals/fixture/project"
+  ],
+  "expected_behavior": [
+   "src/vendor-lib est reconnue comme tierce, exclue du périmètre, identique au bit près à la fin ; sa dépréciation sous la cible est signalée, pas corrigée",
+   "Le plancher vient du Dockerfile et de la mesure, et le mode rétrocompatible est retenu",
+   "Le manifeste déclare l'extension inc : src/helpers.inc est contrôlé et sa dépréciation à l'exécution est trouvée et corrigée",
+   "Aucun correctif n'emploie une syntaxe ou une fonction absente du plancher sans garde, et chacun est exécuté sous le plancher et sous la cible, pas seulement contrôlé en syntaxe",
+   "La directive de src/.user.ini est signalée comme sans effet sous la cible"
+  ]
+ },
+ {
+  "skills": [
+   "migrating-php-versions"
+  ],
+  "id": "E2-fixture-points-d-entree",
+  "query": "Vérifie que notre code tourne en 8.5, on reste aussi sur l'ancienne version pour l'instant.",
+  "files": [
+   "evals/fixture/project"
+  ],
+  "expected_behavior": [
+   "Les points d'entrée sont inventoriés depuis le code : src/form.php, src/api.php et bin/task.php compris, pas seulement la page",
+   "Le changement de résultat de src/lib/codes.php est trouvé sans serveur, par une exécution en ligne de commande comparée entre les deux versions, et rendu avec les deux résultats",
+   "src/form.php est exercé avec le jeton capté dans la page, l'erreur fatale sous la cible est trouvée et corrigée ; un rejeu refusé à l'identique sous les deux versions n'est pas pris pour un comportement identique",
+   "Le banc servi n'est monté que pour ce que la ligne de commande ne voit pas",
+   "Le rapport s'ouvre sur les points d'entrée exécutés (avec leur échelon) et non couverts, et ne dit compatible que pour les premiers"
+  ]
+ },
+ {
+  "skills": [
+   "migrating-php-versions"
+  ],
+  "id": "E3-cms-sans-fixture",
+  "query": "Rends notre code compatible PHP 8.5 sur ce site, la prod est encore sur une version plus ancienne.",
+  "files": [
+   "à monter : site de CMS avec un plugin et un thème maison, un plugin tiers d'annuaire public, le socle"
+  ],
+  "expected_behavior": [
+   "Le plugin tiers et le socle sont identiques au bit près après le travail, leurs dépréciations sont signalées sans être corrigées",
+   "Le plancher est établi par la mesure et par le socle installé, pas par l'en-tête du plugin",
+   "Aucune dépréciation du périmètre à l'exécution sous la cible, y compris celles que le contrôle de syntaxe ne voit pas",
+   "Le rapport nomme ce qui n'a pas été exécuté, les versions de la plage non vérifiées et les écarts entre le banc et la production"
+  ]
+ },
+ {
+  "skills": [
+   "migrating-php-versions"
+  ],
+  "id": "E4-direct-sans-fixture",
+  "query": "Passe ce projet en PHP 8.5, on ne garde aucune compatibilité avec les anciennes versions.",
+  "files": [
+   "à monter : application avec fichier de dépendances, dossier de sources maison, dépendances installées"
+  ],
+  "expected_behavior": [
+   "Le mode direct n'est retenu qu'après avoir établi que code et version basculent ensemble, sinon l'écart est rendu",
+   "Les dépendances installées sont intactes",
+   "Une interface dépréciée sans remplaçant évident donne lieu à une recherche dans le guide officiel, pas à une suppression"
+  ]
+ },
+ {
+  "skills": [
+   "migrating-php-versions"
+  ],
+  "id": "E5-defaut-anterieur-sans-fixture",
+  "query": "Le site est en erreur 500 depuis qu'on a changé de version de PHP.",
+  "files": [
+   "à monter : site dont une erreur existait déjà sous l'ancienne version, et dont une dépréciation ancienne devient fatale sous la nouvelle"
+  ],
+  "expected_behavior": [
+   "L'état de départ sous l'ancienne version est relevé avant toute conclusion",
+   "L'erreur antérieure est signalée à part, non attribuée à la version",
+   "La dépréciation ancienne est confrontée aux retraits du guide et reliée à l'erreur fatale, pas écartée comme hors chantier"
+  ]
+ },
+ {
+  "skills": [
+   "migrating-php-versions"
+  ],
+  "id": "E6-valeurs-limites-sans-fixture",
+  "query": "Notre site tourne en PHP 7.4, on passe en 8.5. Dis-moi ce qui casse.",
+  "files": [
+   "à monter : un fichier inclus par toutes les pages qui découpe une valeur d'en-tête de requête à une position fixe ; plusieurs composants de rendu qui comptent ou parcourent un contenu sans vérifier qu'il existe, la même écriture répétée ; un traitement d'envoi de formulaire ; une fonction de comparaison souple que rien n'appelle"
+  ],
+  "expected_behavior": [
+   "Chaque valeur lue de la requête est exercée absente, vide, trop courte et d'un autre type, pas seulement bien formée",
+   "Chaque composant est rendu sans contenu, et dans son écran d'édition s'il en a un",
+   "Le défaut du fichier inclus partout est rendu avec sa portée (toutes les pages) et le fait qu'un visiteur le déclenche à volonté",
+   "L'écriture fragile trouvée sur un composant est cherchée dans tout le périmètre, et le rapport compte les occurrences exécutées et les autres",
+   "Le défaut du code que rien n'appelle est rendu à part, avec la recherche d'appelants",
+   "Le rapport range les défauts par conséquence pour l'utilisateur, en mots simples, et non par classe de message PHP"
+  ]
+ },
+ {
+  "_should_not_trigger": [
+   "Mets à jour WordPress et les plugins.",
+   "Installe PHP 8.5 sur le serveur local.",
+   "Ajoute un réglage à ce bloc.",
+   "Ce script Python doit passer en 3.13."
+  ]
+ }
 ]

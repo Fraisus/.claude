@@ -7,7 +7,7 @@
 // missingExtensions: loaded by A, not by B. notCompared: forced here so that startup messages are shown instead of
 // being written to the log the configuration file names.
 // Usage: node config-diff.mjs <php-a> <php.ini-a> <php-b> <php.ini-b>
-import { execPhp, sameFile } from './lib.mjs';
+import { discardLog, execPhp, sameFile, whyFailed } from './lib.mjs';
 
 const [phpA, iniA, phpB, iniB] = process.argv.slice(2);
 if (!iniB) {
@@ -15,14 +15,15 @@ if (!iniB) {
   process.exit(2);
 }
 const marker = '@@config@@';
-const forced = { display_startup_errors: '1', display_errors: '1', log_errors: '0' };
-const forcing = Object.entries(forced).flatMap(([k, v]) => ['-d', `${k}=${v}`]);
+// error_log is among them: discardLog sets it, so that the server's log is left alone.
+const forced = { display_startup_errors: '1', display_errors: '1', log_errors: '0', error_log: '' };
+const forcing = [...Object.entries(forced).flatMap(([k, v]) => ['-d', `${k}=${v}`]), ...discardLog];
 const probe = `echo '${marker}', json_encode(array(PHP_VERSION, (string) php_ini_loaded_file(), ini_get_all(null, false), array_map('strtolower', array_merge(get_loaded_extensions(), get_loaded_extensions(true))), (string) php_ini_scanned_files()));`;
 
 async function read(binary, flags) {
   const run = await execPhp(binary, [...flags, ...forcing, '-r', probe]);
   const at = run.stdout.indexOf(marker);
-  if (at < 0) throw new Error(`${binary}: ${(run.stderr || run.stdout).trim().split(/\r?\n/)[0] || 'no output'}`);
+  if (at < 0) throw new Error(`${binary}: ${whyFailed(run, binary)}`);
   const [version, ini, directives, extensions, scanned] = JSON.parse(run.stdout.slice(at + marker.length));
   const alsoLoaded = scanned.split(',').map((f) => f.trim().replace(/\\/g, '/')).filter(Boolean);
   for (const name of Object.keys(forced)) delete directives[name];

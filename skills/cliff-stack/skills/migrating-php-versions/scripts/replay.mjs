@@ -4,8 +4,11 @@
 // capture: { "<name>": "<regular expression with one group>" } read in this step's response; later steps use {{name}}
 // in path, headers and body. A submission guarded by a value the server issues only reaches its processing that way.
 // expect: { "outcome": <status>, "contains": "<text proving the processing ran>" }. Without it the step is unproven.
+// "errorTextExpected": true on a step whose page itself shows the words of a PHP fatal error: they fail any other step.
 // Requests only go to the origin of <base-url>. Cookies are kept from one step to the next.
 // Usage: node replay.mjs <journey.json> <base-url> <pass-dir>
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { parseArgs, readSteps, writeStep } from './lib.mjs';
 
 const args = parseArgs(process.argv.slice(2));
@@ -25,6 +28,8 @@ const fill = (text) => text.replace(/\{\{([\w.-]+)\}\}/g, (all, name) => {
   return all;
 });
 
+// What the server says it runs, when it says so: compare-runs.mjs checks a noise pass was made under the same.
+let server = null;
 const report = { steps: steps.length, base: base.origin, dir: passDir.replace(/\\/g, '/'), missed: [], unproven: [], failed: [] };
 for (const step of steps) {
   missing.clear();
@@ -50,6 +55,8 @@ for (const step of steps) {
       produced = Buffer.from(await res.arrayBuffer());
       const text = produced.toString('utf8');
       outcome = res.status;
+      // An application may put its own name in this header: only PHP's own form says a version.
+      server ??= /^PHP\/\d/.test(res.headers.get('x-powered-by') ?? '') ? res.headers.get('x-powered-by') : null;
       if (res.headers.get('location')) detail.location = res.headers.get('location');
       for (const [name, pattern] of Object.entries(step.capture ?? {})) {
         const m = text.match(new RegExp(pattern));
@@ -62,10 +69,12 @@ for (const step of steps) {
     }
   }
   const bad = typeof outcome !== 'number' || outcome >= 400 || Boolean(detail.captureMissed);
-  const meta = writeStep(passDir, step.id, { value: outcome, bad, detail }, step.expect, { 'body.txt': produced });
+  const meta = writeStep(passDir, step.id, { value: outcome, bad, detail, errorTextExpected: step.errorTextExpected === true }, step.expect, { 'body.txt': produced });
   if (meta.expect === 'missed' || typeof outcome !== 'number' || detail.captureMissed) report.missed.push(step.id);
   else if (meta.expect === 'none') report.unproven.push(step.id);
   if (meta.failed) report.failed.push(step.id);
 }
+mkdirSync(passDir, { recursive: true });
+writeFileSync(join(passDir, 'pass.json'), JSON.stringify({ server }));
 console.log(JSON.stringify(report, null, 1));
 process.exit(report.missed.length || report.failed.length ? 1 : 0);

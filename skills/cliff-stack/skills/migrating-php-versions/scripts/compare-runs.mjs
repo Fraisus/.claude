@@ -146,6 +146,8 @@ for (const id of [...new Set([...ids(passA), ...ids(passB)])].sort()) {
     if (va !== vb) found.push({ file: 'meta.json', a: [`${key} ${va}`], b: [`${key} ${vb}`] });
   }
   for (const name of [...new Set([...files(dirA), ...files(dirB)])].sort()) {
+    // One file reached from both passes (a link to state they share) says nothing about either.
+    if (sameFile(join(dirA, name), join(dirB, name))) { found.push({ file: name, a: ['(the very same file in both passes)'], b: ['(the very same file in both passes)'] }); continue; }
     const [ba, bb] = [bytes(dirA, name), bytes(dirB, name)];
     if (ba === undefined || bb === undefined) { found.push({ file: name, a: [ba === undefined ? '(absent)' : '(present)'], b: [bb === undefined ? '(absent)' : '(present)'] }); continue; }
     if (ba.equals(bb)) continue;
@@ -167,6 +169,8 @@ report.warnings = [];
 if (!compared) report.warnings.push('no step was compared (no step folder, or every step ignored): an empty comparison is not an identical result');
 if (report.unproven.length) report.warnings.push(`${report.unproven.length} steps carry no expectation: identical output does not prove their processing ran`);
 if (Object.values(report.masked).some((m) => m.wholePieces)) report.warnings.push('pieces made only of volatile words were masked: nothing on them was compared');
+const recorded = args.noise ? passFacts(passA) : '{}';
+if (recorded === null || Object.values(JSON.parse(recorded)).includes(null)) report.warnings.push('the PHP version of <pass-a> and of the noise pass is not recorded: check by hand that both were made under the same');
 if (noiseUnusable.length) report.warnings.push(`--noise masked nothing for ${noiseUnusable.join(', ')}: the noise pass lacks the step or did not end like <pass-a>`);
 for (const id of ignored) if (!report.ignored.includes(id)) report.warnings.push(`--ignore ${id}: no such step in either pass`);
 console.log(JSON.stringify(report, null, 1));

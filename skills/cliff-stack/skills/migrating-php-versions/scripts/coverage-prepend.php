@@ -1,6 +1,7 @@
 <?php
-// Records which lines a run executes, for coverage-report.mjs. Copy this file into the work folder (never into the
-// project), then load the copy with auto_prepend_file under a binary started with Xdebug in coverage mode.
+// Records which files a run loads and which lines it executes, for coverage-report.mjs. Copy this file into the work
+// folder (never into the project), then load the copy with auto_prepend_file. Lines need a binary started with Xdebug
+// in coverage mode; without it the files loaded are still recorded.
 // One JSON file per request or command is written to the "coverage" folder next to the copy.
 // A project that declares its own auto_prepend_file keeps it: put a prepend-chain.php next to the copy that requires it.
 // Written for the oldest PHP still found on a server: no syntax newer than 5.3.
@@ -13,7 +14,7 @@ if (!function_exists('mpv_coverage_write')) {
         }
         $lines = function_exists('xdebug_get_code_coverage') ? xdebug_get_code_coverage() : null;
         $name = $dir . '/' . uniqid(getmypid() . '-', true) . '.json';
-        file_put_contents($name, json_encode(array('driver' => $lines === null ? null : 'xdebug', 'php' => PHP_VERSION, 'lines' => $lines)));
+        file_put_contents($name, json_encode(array('driver' => $lines === null ? null : 'xdebug', 'php' => PHP_VERSION, 'files' => get_included_files(), 'lines' => $lines)));
     }
 
     if (function_exists('xdebug_start_code_coverage')) {

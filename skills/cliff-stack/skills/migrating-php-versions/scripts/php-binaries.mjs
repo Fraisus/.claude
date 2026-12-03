@@ -6,7 +6,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
-import { parseArgs, statOrNull } from './lib.mjs';
+import { discardLog, parseArgs, statOrNull } from './lib.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 const depth = Number(args.depth ?? 4);
@@ -34,7 +34,7 @@ const probe = `echo '${marker}', PHP_VERSION, '|', PHP_VERSION_ID, '|', PHP_ZTS,
 
 /** Runs the probe; everything PHP prints outside the marker line is a startup message. */
 function run(path, flags) {
-  const r = spawnSync(path, [...flags, '-d', 'display_startup_errors=1', '-d', 'display_errors=1', '-d', 'log_errors=0', '-r', probe], { encoding: 'utf8', timeout: 15000 });
+  const r = spawnSync(path, [...flags, '-d', 'display_startup_errors=1', '-d', 'display_errors=1', '-d', 'log_errors=0', ...discardLog, '-r', probe], { encoding: 'utf8', timeout: 15000 });
   const out = `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
   const at = out.indexOf(marker);
   if (r.error || at < 0) return { error: (r.error?.message ?? out.trim().split('\n')[0]) || 'no output' };

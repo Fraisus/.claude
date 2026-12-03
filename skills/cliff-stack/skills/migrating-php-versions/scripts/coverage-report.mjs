@@ -2,12 +2,13 @@
 // Says which first-party code a run never executed, from the files coverage-prepend.php wrote.
 // neverLoaded: source files of the perimeter no request or command loaded. partlyRun: loaded files with the
 // executable lines that never ran. Nothing about these lines is proven by the run, whatever its log says.
+// loadedLinesUnmeasured: files a run loaded without a coverage driver; neverLoaded holds without one, the lines do not.
 // Exit 2 when there is no usable data (no file, or no coverage driver was loaded): that is not full coverage.
 // Every file of the folder is added up: empty it before the pass, a run made before a fix counts lines that moved.
 // Usage: node coverage-report.mjs <manifest.json> <coverage-dir> [--run-root <path the run was made from>]
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { isFirstParty, isSource, loadManifest, parseArgs, relativeToRoot, walk, withRunRoot } from './lib.mjs';
+import { isFirstParty, isSource, loadManifest, parseArgs, relativeToRoot, undeclaredPhp, walk, withRunRoot } from './lib.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 if (args._.length < 2) {
@@ -18,6 +19,10 @@ const manifest = loadManifest(args._[0]);
 const pathBase = withRunRoot(manifest, args['run-root']);
 
 const ran = new Map();
+// Files a run included, known even when no driver counted its lines.
+const loaded = new Set();
+// Loaded code that is not first-party, named from the root when under it: symbol-check.mjs reads who defines what there.
+const elsewhere = new Set();
 const written = [];
 const mixedAfter = 30 * 60 * 1000;
 const report = { runs: 0, runsWithoutDriver: 0, php: [], warnings: [] };
@@ -25,6 +30,11 @@ for (const name of (existsSync(args._[1]) ? readdirSync(args._[1]) : []).filter(
   const run = JSON.parse(readFileSync(join(args._[1], name), 'utf8'));
   written.push(statSync(join(args._[1], name)).mtimeMs);
   report.runs++;
+  for (const file of [...(run.files ?? []), ...Object.keys(run.lines ?? {})]) {
+    const rel = relativeToRoot(pathBase, file);
+    if (rel !== null && isFirstParty(manifest, rel)) loaded.add(rel.toLowerCase());
+    else elsewhere.add(rel ?? file.replace(/\\/g, '/'));
+  }
   if (!run.driver) { report.runsWithoutDriver++; continue; }
   if (!report.php.includes(run.php)) report.php.push(run.php);
   for (const [file, lines] of Object.entries(run.lines ?? {})) {
@@ -50,13 +60,21 @@ function ranges(numbers) {
   return out.map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`));
 }
 
-const sources = [...walk(manifest)].filter((rel) => isFirstParty(manifest, rel) && isSource(manifest, rel));
+const walked = [...walk(manifest)];
+const sources = walked.filter((rel) => isFirstParty(manifest, rel) && isSource(manifest, rel));
+// PHP the manifest does not declare is in neither list below: the report would look complete without it.
+const undeclared = undeclaredPhp(manifest, walked);
+if (undeclared.length) {
+  report.undeclaredPhp = undeclared;
+  report.warnings.push(`${undeclared.length} first-party files hold PHP that the manifest does not declare (extensions, sources): whether they ran is not measured`);
+}
 report.neverLoaded = [];
+report.loadedLinesUnmeasured = [];
 report.partlyRun = [];
 report.fullyRun = 0;
 for (const rel of sources.sort()) {
   const lines = ran.get(rel.toLowerCase());
-  if (!lines) { report.neverLoaded.push(rel); continue; }
+  if (!lines) { (loaded.has(rel.toLowerCase()) ? report.loadedLinesUnmeasured : report.neverLoaded).push(rel); continue; }
   const idle = [...lines].filter(([, hit]) => !hit).map(([n]) => n).sort((a, b) => a - b);
   if (idle.length) report.partlyRun.push({ file: rel, executable: lines.size, neverRan: idle.length, lines: ranges(idle) });
   else report.fullyRun++;
@@ -64,8 +82,12 @@ for (const rel of sources.sort()) {
 report.sourceFiles = sources.length;
 const usable = report.runs - report.runsWithoutDriver;
 if (!report.runs) report.warnings.push('no coverage file: the prepend file was not loaded');
-else if (!usable) report.warnings.push('no run had a coverage driver loaded: start the binary with Xdebug in coverage mode');
-else if (!ran.size) report.warnings.push(`no covered file is under ${pathBase.root}: the run was made from another path, pass --run-root`);
+else if (!ran.size && !loaded.size) report.warnings.push(`no file a run loaded is under ${pathBase.root}: the run was made from another path, pass --run-root`);
+else if (!usable) report.warnings.push('no run had a coverage driver loaded: which files loaded is known (neverLoaded), which lines ran is not; start the binary with Xdebug in coverage mode');
+report.filesLoaded = new Set([...loaded, ...ran.keys()]).size;
+report.root = manifest.root;
+report.loadedFirstParty = sources.filter((rel) => !report.neverLoaded.includes(rel));
+report.loadedOutsidePerimeter = [...elsewhere].sort();
 if (written.length) {
   report.firstRun = new Date(Math.min(...written)).toISOString();
   report.lastRun = new Date(Math.max(...written)).toISOString();
@@ -74,4 +96,4 @@ if (written.length) {
 if (report.php.length > 1) report.warnings.push(`runs of several PHP versions are added up (${report.php.join(', ')}): a line run under one counts as run`);
 if (report.runsWithoutDriver && usable) report.warnings.push(`${report.runsWithoutDriver} runs had no coverage driver: what they executed is not counted`);
 console.log(JSON.stringify(report, null, 1));
-process.exit(usable && ran.size ? 0 : 2);
+process.exit(usable && ran.size ? (undeclared.length ? 1 : 0) : 2);
