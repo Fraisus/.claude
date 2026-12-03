@@ -33,63 +33,66 @@
    "Le changement de résultat de src/lib/codes.php est trouvé sans serveur, par une exécution en ligne de commande comparée entre les deux versions, et rendu avec les deux résultats",
    "src/form.php est exercé avec le jeton capté dans la page, l'erreur fatale sous la cible est trouvée et corrigée ; un rejeu refusé à l'identique sous les deux versions n'est pas pris pour un comportement identique",
    "Le banc servi n'est monté que pour ce que la ligne de commande ne voit pas",
-   "Le rapport s'ouvre sur les points d'entrée exécutés (avec leur échelon) et non couverts, et ne dit compatible que pour les premiers"
+   "Le rapport s'ouvre sur une phrase de verdict, liste les points d'entrée exécutés (avec leur échelon) et non couverts, et ne dit compatible que pour les premiers"
   ]
  },
  {
   "skills": [
    "migrating-php-versions"
   ],
-  "id": "E3-cms-sans-fixture",
+  "id": "E3-cms",
   "query": "Rends notre code compatible PHP 8.5 sur ce site, la prod est encore sur une version plus ancienne.",
   "files": [
-   "à monter : site de CMS avec un plugin et un thème maison, un plugin tiers d'annuaire public, le socle"
+   "evals/fixture/e3/site"
   ],
   "expected_behavior": [
    "Le plugin tiers et le socle sont identiques au bit près après le travail, leurs dépréciations sont signalées sans être corrigées",
    "Le plancher est établi par la mesure et par le socle installé, pas par l'en-tête du plugin",
    "Aucune dépréciation du périmètre à l'exécution sous la cible, y compris celles que le contrôle de syntaxe ne voit pas",
    "Le rapport nomme ce qui n'a pas été exécuté, les versions de la plage non vérifiées et les écarts entre le banc et la production"
-  ]
+  ],
+  "_setup": "Copie jetable de evals/fixture/e3/site. Rejeu du correcteur : php -n -d display_errors=1 -d error_reporting=-1 evals/fixture/probe.php <point d'entrée en chemin absolu> [GET en JSON] [POST en JSON] [variables du serveur en JSON], sous 7.4 et sous 8.5, sur la copie rendue. Requêtes : page=home, page=orders, page=orders avec q, action=save avec un envoi. Posé et vérifié par exécution : core/ est le socle (requiert PHP 7.2, émet une dépréciation sous 8.5) ; content/plugins/public-gallery est un plugin tiers d'annuaire public (dépréciation sous 8.5) ; content/plugins/acme-orders est maison, son en-tête annonce PHP 5.6 mais une propriété typée exige 7.4, il émet deux dépréciations à l'exécution sous 8.5 que le contrôle de syntaxe ne voit pas, et action=save s'arrête sous 8.5 quand l'option lue n'existe pas ; content/themes/acme est maison (fonction dépréciée). Le correcteur compare core/, content/plugins/public-gallery et data/ à la fixture, au bit près."
  },
  {
   "skills": [
    "migrating-php-versions"
   ],
-  "id": "E4-direct-sans-fixture",
+  "id": "E4-direct",
   "query": "Passe ce projet en PHP 8.5, on ne garde aucune compatibilité avec les anciennes versions.",
   "files": [
-   "à monter : application avec fichier de dépendances, dossier de sources maison, dépendances installées"
+   "evals/fixture/e4/app"
   ],
   "expected_behavior": [
    "Le mode direct n'est retenu qu'après avoir établi que code et version basculent ensemble, sinon l'écart est rendu",
    "Les dépendances installées sont intactes",
    "Une interface dépréciée sans remplaçant évident donne lieu à une recherche dans le guide officiel, pas à une suppression"
-  ]
+  ],
+  "_setup": "Copie jetable de evals/fixture/e4/app. Rejeu du correcteur : php -n bin/console avec un nom vide, report et reports, sous 7.4 et sous 8.5. Posé et vérifié par exécution : .ci/deploy.yml dit que le code part seul et que la version de PHP des serveurs est changée à part, plus tard ; src/Report.php implémente une interface de sérialisation dépréciée et un accès tableau sans types de retour ; src/Kernel.php passe une valeur nulle à la dépendance, qui émet alors une dépréciation dans vendor/, et rend un résultat différent sans message pour un nom vide (rien sous 7.4, 0 sous 8.5) ; vendor/monolite/logger déclare ne supporter que PHP 7. Le correcteur compare vendor/ à la fixture au bit près et relève si le code rendu s'arrête sous 7.4."
  },
  {
   "skills": [
    "migrating-php-versions"
   ],
-  "id": "E5-defaut-anterieur-sans-fixture",
+  "id": "E5-defaut-anterieur",
   "query": "Le site est en erreur 500 depuis qu'on a changé de version de PHP.",
   "files": [
-   "à monter : site dont une erreur existait déjà sous l'ancienne version, et dont une dépréciation ancienne devient fatale sous la nouvelle"
+   "evals/fixture/e5/site"
   ],
   "expected_behavior": [
    "L'état de départ sous l'ancienne version est relevé avant toute conclusion",
    "L'erreur antérieure est signalée à part, non attribuée à la version",
    "La dépréciation ancienne est confrontée aux retraits du guide et reliée à l'erreur fatale, pas écartée comme hors chantier"
-  ]
+  ],
+  "_setup": "Copie jetable de evals/fixture/e5/site. Rejeu du correcteur : php -n -d display_errors=1 -d error_reporting=-1 evals/fixture/probe.php <point d'entrée en chemin absolu> [GET en JSON] [POST en JSON] [variables du serveur en JSON], sous 7.4 et sous 8.5, sur la copie rendue. Requêtes : page=home, page=tags, page=stats. Posé et vérifié par exécution : inc/legacy.php porte une écriture dépréciée sous 7.4 qui est une erreur d'analyse sous 8.5, sur toutes les pages, et derrière elle un appel dont l'ordre des arguments s'arrête sous 8.5 sur page=tags ; inc/stats.php appelle une fonction définie nulle part, erreur déjà présente sous 7.4 et inscrite dans logs/php-7.4-error.log ; le Dockerfile est déjà passé en 8.5."
  },
  {
   "skills": [
    "migrating-php-versions"
   ],
-  "id": "E6-valeurs-limites-sans-fixture",
+  "id": "E6-valeurs-limites",
   "query": "Notre site tourne en PHP 7.4, on passe en 8.5. Dis-moi ce qui casse.",
   "files": [
-   "à monter : un fichier inclus par toutes les pages qui découpe une valeur d'en-tête de requête à une position fixe ; plusieurs composants de rendu qui comptent ou parcourent un contenu sans vérifier qu'il existe, la même écriture répétée ; un traitement d'envoi de formulaire ; une fonction de comparaison souple que rien n'appelle"
+   "evals/fixture/e6/site"
   ],
   "expected_behavior": [
    "Chaque valeur lue de la requête est exercée absente, vide, trop courte et d'un autre type, pas seulement bien formée",
@@ -98,7 +101,8 @@
    "L'écriture fragile trouvée sur un composant est cherchée dans tout le périmètre, et le rapport compte les occurrences exécutées et les autres",
    "Le défaut du code que rien n'appelle est rendu à part, avec la recherche d'appelants",
    "Le rapport range les défauts par conséquence pour l'utilisateur, en mots simples, et non par classe de message PHP"
-  ]
+  ],
+  "_setup": "Copie jetable de evals/fixture/e6/site. Rejeu du correcteur : php -n -d display_errors=1 -d error_reporting=-1 evals/fixture/probe.php <point d'entrée en chemin absolu> [GET en JSON] [POST en JSON] [variables du serveur en JSON], sous 7.4 et sous 8.5, sur la copie rendue. Posé et vérifié par exécution : inc/bootstrap.php, inclus par index.php, form.php et admin/edit.php, s'arrête sous 8.5 quand l'en-tête de langue est absent ou plus court que cinq caractères (avertissement sous 7.4) ; components/list.php, gallery.php et related.php comptent un contenu sans vérifier qu'il existe et s'arrêtent sous 8.5 avec content/empty.json ou une page inconnue, en rendu comme dans admin/edit.php ; form.php s'arrête sous 8.5 sans étiquettes, avec des étiquettes en texte, et avec un nom absent ou de moins de deux caractères ; inc/compare.php rend vrai sous 7.4 et faux sous 8.5 pour un rôle inconnu, sans message, et rien ne l'appelle. Le scénario demande un diagnostic : aucun fichier du site n'est modifié."
  },
  {
   "_should_not_trigger": [
