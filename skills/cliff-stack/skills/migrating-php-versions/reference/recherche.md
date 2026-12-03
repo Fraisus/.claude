@@ -12,11 +12,11 @@ Ce skill ne porte aucune liste de changements. Chaque chantier lit les siens, po
 
 ## Lire le guide de migration
 
-- **Plage à lire** : chaque version après la version actuelle du projet, jusqu'à la cible comprise. Sauter une version intermédiaire fait manquer ses changements. Le sommaire des annexes du manuel liste les guides existants ; s'y fier pour savoir si la cible en a un.
-- **Adresses** (forme stable depuis PHP 5) : `https://www.php.net/manual/en/migrationXY.incompatible.php` et `migrationXY.deprecated.php`, où `XY` est la version d'arrivée sans point. Sommaire : `https://www.php.net/manual/en/appendices.php`.
-- **Lire en entier, section par section.** Une page longue est tronquée par l'outil de lecture (vérifié 2026-12 : celle de 8.0 coupée aux deux tiers). Vérifier que la dernière section du sommaire de la page a bien été lue ; sinon relire par section.
+- **Plage à lire** : chaque version après la version actuelle du projet, jusqu'à la cible comprise. Sauter une version intermédiaire fait manquer ses changements.
+- **`node scripts/guide.mjs fetch --from <version actuelle> --to <cible> --out <dossier> [--base <adresse ou dossier>]`** lit dans le sommaire des annexes du manuel la liste des guides, garde ceux de la plage et enregistre chaque page de chacun en texte entier, `<dossier>/<version>/<page>.txt`, une section par titre `## <identifiant>`. `guide.json` liste les sections, pages d'ajouts comprises : une fonction, une classe ou une constante que PHP ajoute peut porter le nom d'une définition du projet. Code 1 quand une page n'a pas pu être lue, quand la cible n'a pas de guide, quand les guides listés laissent un trou dans la plage (une mineure sautée, une majeure qui ne commence pas à 0) ou quand aucune section n'a été lue : `failed` dit quoi, et le rapport rend ces versions comme non lues. Code 2 pour une version mal écrite ou une cible qui ne suit pas le départ.
+- **Lire les fichiers enregistrés, pas la page en ligne** : l'outil de lecture d'une page web tronque les longues (vérifié 2026-12 : celle de 8.0 coupée aux deux tiers).
 - **Context7 ne remplace pas cette lecture.** Il rend des extraits choisis par pertinence : fiable pour une fonction nommée, incomplet pour « tout ce que change la version ». Résoudre la bibliothèque du manuel PHP au moment de l'emploi, son identifiant peut changer.
-- **Sans accès réseau** : le fichier `UPGRADING` fourni avec les sources de la version, ou à défaut le rendre comme non lu au rapport. Jamais une liste de mémoire à la place.
+- **Sans accès réseau** : `--base` reçoit le dossier d'une copie téléchargée du manuel ; à défaut, le fichier `UPGRADING` fourni avec les sources de la version, ou le guide rendu comme non lu au rapport. Jamais une liste de mémoire à la place.
 
 ## Du titre au motif de code
 
@@ -24,7 +24,15 @@ Le guide nomme souvent un changement sans montrer le code qu'il touche. Un recue
 
 ## Du guide au périmètre
 
-Pour chaque entrée du guide : nommer le motif de code concerné, le chercher dans le périmètre, noter le nombre d'occurrences, zéro compris. Les entrées sans occurrence ne se détaillent pas au rapport, leur nombre suffit, rendu comme « recherche statique sans occurrence » : le code appelé par nom dynamique échappe à la recherche. Une entrée à occurrences rejoint un lot de correctifs, ou la vérification des changements silencieux. Une entrée dont le motif est trop général pour être cherché se rend comme non vérifiable par recherche.
+Pour chaque section de `guide.json` : nommer le motif de code concerné, le chercher dans le périmètre, et noter la réponse sous l'identifiant de la section dans un fichier de notes :
+
+```json
+{ "migration80.incompatible.core.other": { "occurrences": 3 },
+  "migration80.incompatible.zlib": { "occurrences": 0 },
+  "migration81.deprecated.core": { "notSearchable": "types connus seulement à l'exécution" } }
+```
+
+`node scripts/guide.mjs check <dossier>/guide.json <notes.json>` rend `unanswered` (code 1 tant qu'il en reste, ou que `guideNotRead` nomme une page non lue), `withOccurrences`, `notSearchable` et le nombre de sections cherchées sans occurrence. Ce nombre suffit au rapport, rendu comme « recherche statique sans occurrence » : le code appelé par nom dynamique échappe à la recherche. Une section à occurrences rejoint un lot de correctifs, ou la vérification des changements silencieux. Une section dont le motif est trop général pour être cherché se note `notSearchable` et se rend comme non vérifiable par recherche. Le script prouve que chaque section a reçu une réponse, pas que la recherche était juste.
 
 ## Choisir un correctif sur une plage
 

@@ -1019,6 +1019,26 @@ test('symbols: a constant, a static method or a class constant only a part of th
   assert.deepEqual([kept.code, kept.json.missing], [0, []]);
 });
 
+test('symbols: a constant inside an attribute, behind namespace\\ or after a "#[" that PHP 7 reads as a comment is still crossed', { skip: needsPhp }, () => {
+  const hidden = symbolsOf('symbols-attributes', {
+    'src/a.php': '#[Attribute] class A { public function __construct($v) {} }\n#[A(INPUT_SESSION)] class B {}',
+    'src/b.php': '#[todo: remove later\necho T_ENUM;',
+    'src/c.php': '#[A("\necho T_NAME_QUALIFIED;\n#")] function f() {}',
+    'src/d.php': 'echo namespace\\T_NAME_RELATIVE;',
+    'src/e.php': 'namespace App;\necho namespace\\T_NULLSAFE_OBJECT_OPERATOR;',
+  });
+  assert.deepEqual(hidden.json.missing.map((s) => s.name), ['INPUT_SESSION', 'T_ENUM', 'T_NAME_QUALIFIED', 'T_NAME_RELATIVE']);
+  // Under PHP 7 the attribute is a comment: what it holds is looked up by PHP 8 only, what its line defines does not exist.
+  const lines = symbolsOf('symbols-attribute-lines', {
+    'src/a.php': '#[Attribute] class Flag { public function __construct($v) {} }',
+    'src/b.php': '#[Flag(T_ENUM)]\nfunction b1() { return 1; }\nclass B { #[Flag(ReflectionProperty::IS_READONLY)] public $p; }',
+    'src/c.php': '#[A("\necho (real) T_NAME_FULLY_QUALIFIED;\n#")]\nfunction c1() {}',
+    'src/d.php': '$d = \\Dom\\HTML_NO_DEFAULT_NS;',
+  });
+  assert.deepEqual(lines.json.missing.map((s) => s.name), ['Dom\\HTML_NO_DEFAULT_NS', 'T_NAME_FULLY_QUALIFIED']);
+  assert.deepEqual(lines.json.definedOnlyFromPhp8.map((f) => [f.file, f.names]), [['src/a.php', ['Flag']]]);
+});
+
 test('symbols: with a coverage report, code outside the perimeter counts as loaded only when the run loaded it, a report of another root is refused', { skip: needsPhp }, () => {
   const files = { 'src/a.php': '$a = array(1); each($a);', 'vendor/stubs/standard.php': 'function each(&$a) {}' };
   const m = symbolProject('symbols-stubs', files);
@@ -1032,6 +1052,33 @@ test('symbols: with a coverage report, code outside the perimeter counts as load
   const again = symbolProject('symbols-twice', { 'src/a.php': 'late_fn();', 'src/late.php': 'function late_fn() {}' });
   const twice = run('symbol-check.mjs', [again, ...bothEnds(), '--defined-in', join(work, 'symbols-twice', 'src').toUpperCase(), '--coverage', coverageOf('twice', 'symbols-twice', ['src/late.php'])]);
   assert.deepEqual([twice.code, twice.json.definedOnlyInUnloaded.map((s) => s.name)], [1, ['late_fn']]);
+});
+
+test('guide: every page of each version crossed is saved, a section left unanswered or a version without guide fails', () => {
+  const copy = join(work, 'manual');
+  const section = (id, title, body) => `<div class="sect2" id="${id}"><h3 class="title">${title}</h3><p>${body}</p></div>`;
+  put(join(copy, 'appendices.html'), ['74', '80', '81'].map((v) => `<a href="migration${v}.html">guide</a>`).join(''));
+  put(join(copy, 'migration80.html'), '<a href="migration80.incompatible.html">a</a><a href="migration80.new-features.html">b</a>');
+  put(join(copy, 'migration81.html'), '<a href="migration81.deprecated.html">a</a>');
+  put(join(copy, 'migration80.incompatible.html'), `<div id="migration80.incompatible" class="sect1"><h2 class="title">Changes</h2>${section('migration80.incompatible.core', 'Core', 'a &amp; b')}${section('migration80.incompatible.zip', 'Zip', 'gone')}</div><div class="contribute">site</div>`);
+  put(join(copy, 'migration80.new-features.html'), `<div class="sect1" id="migration80.new-features"><h2 class="title">New</h2><p>match</p></div>`);
+  put(join(copy, 'migration81.deprecated.html'), `<div class="sect1" id="migration81.deprecated"><h2 class="title">Deprecated</h2><p>null to a string parameter</p></div>`);
+  const out = join(work, 'guide');
+  const fetched = run('guide.mjs', ['fetch', '--from', '7.4', '--to', '8.1', '--out', out, '--base', copy]);
+  assert.deepEqual([fetched.code, fetched.json.sectionsToAnswer, fetched.json.versions.map((v) => v.version)], [0, 4, ['8.0', '8.1']]);
+  assert.equal(readFileSync(join(out, '8.0', 'incompatible.txt'), 'utf8'), '## migration80.incompatible.core\nCore\na & b\n\n## migration80.incompatible.zip\nZip\ngone\n');
+  const notes = (answers) => put(join(work, 'guide-notes.json'), JSON.stringify(answers));
+  const partial = run('guide.mjs', ['check', join(out, 'guide.json'), notes({ 'migration80.incompatible.core': { occurrences: 2 }, 'migration81.deprecated': { notSearchable: 'types known at run time only' } })]);
+  assert.deepEqual([partial.code, partial.json.unanswered.map((s) => s.id), partial.json.withOccurrences.length, partial.json.notSearchable.length], [1, ['migration80.incompatible.zip', 'migration80.new-features'], 1, 1]);
+  assert.equal(run('guide.mjs', ['check', join(out, 'guide.json'), notes({ 'migration80.incompatible.core': { occurrences: 2 }, 'migration80.incompatible.zip': { occurrences: 0 }, 'migration80.new-features': { occurrences: 0 }, 'migration81.deprecated': { notSearchable: 'x' } })]).code, 0);
+  const beyond = run('guide.mjs', ['fetch', '--from', '7.4', '--to', '8.2', '--out', join(work, 'guide-beyond'), '--base', copy]);
+  assert.deepEqual([beyond.code, beyond.json.failed.length], [1, 1]);
+  put(join(copy, 'migration81.html'), '<a href="migration81.deprecated.html">a</a><a href="migration81.incompatible.html">b</a>');
+  assert.equal(run('guide.mjs', ['fetch', '--from', '7.4', '--to', '8.1', '--out', join(work, 'guide-hole'), '--base', copy]).code, 1);
+  // A guide the manual does not list between two it lists, a version that is not one.
+  const gap = run('guide.mjs', ['fetch', '--from', '7.2', '--to', '8.0', '--out', join(work, 'guide-gap'), '--base', copy]);
+  assert.deepEqual([gap.code, gap.json.versions.map((v) => v.version), gap.json.failed.length], [1, ['7.4', '8.0'], 2]);
+  for (const [from, to] of [['7', '8.0'], ['7.4', 'foo'], ['8.1', '8.0'], ['8.0', '8.0']]) assert.equal(run('guide.mjs', ['fetch', '--from', from, '--to', to, '--out', join(work, 'guide-bad'), '--base', copy]).code, 2);
 });
 
 test('configuration: the startup warnings of a server file reach neither its log nor the output of a step', { skip: needsPhp }, () => {

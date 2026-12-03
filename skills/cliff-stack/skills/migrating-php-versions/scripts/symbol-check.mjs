@@ -11,9 +11,10 @@
 // definedOnlyInUnloaded (--coverage): used by code a run loaded, defined only in files that run never loaded.
 // quoted: names found only as text ('name', 'Class::method'); namedOnly: classes defined nowhere that only an
 // attribute names, which PHP never looks up. Both are listed to be read and do not change the exit code.
+// definedOnlyFromPhp8: names defined on a line starting with #[, a comment before PHP 8; listed, not counted.
 // How a name is used: new, static, extends, trait, call (PHP stops when it is missing); type, catch, instanceof
 // (PHP goes on until a value meets the type, or the branch no longer matches); name (Name::class, a callback or
-// a text); attribute; string.
+// a text); attribute (looked up only when the code reads the attribute); string.
 // notChecked, in every report: what an empty list does not prove. A report without alert is no proof of absence.
 // strictArguments: calls of the functions of PHP at a parameter declared as an array or an object. refused, the
 // value written in the call is itself refused; toExercise, the others. Both are listed to be read and exercised
@@ -91,9 +92,6 @@ const notChecked = [
   'a member reached by self::, static:: or parent::, whatever class of PHP it comes from',
   'a constant, a static method or a class constant that no binary given provides: defined at run time or absent, it cannot be told; with one binary none is checked',
   'a constant some file defines counts as defined, whatever its namespace, its class or the condition around it',
-  'a constant or a member written only inside an attribute: PHP looks it up only when the code reads the attribute',
-  'a constant written with a namespace (Name\\CONSTANT, namespace\\CONSTANT): only a bare or a global name is followed',
-  'a line starting with #[ is read as the most recent binary reads it, an attribute: before PHP 8 it is a comment, and the code after it on that line or inside it runs there unread',
   'a name built at run time: a variable used as a class or a function, a name passed in a variable to a function that calls it',
   'a name written only as a text (a callback given as a string) that no file defines and no binary provides: a text is listed only when a file or a binary knows the name, any other text would be',
   'a class named by a word a later version reserves, and any name of a namespace made of such a word: only a global call is followed, the syntax check of that version reports the file',
@@ -114,13 +112,14 @@ for (const [n, binary] of args.php.entries()) {
   report.binaries.push({ binary: posix(binary), version: label, ini: args.ini[n] === 'none' ? null : posix(args.ini[n]), ...(probe.alsoLoaded.length ? { alsoLoaded: probe.alsoLoaded } : {}) });
 }
 if (!binaries.length) { console.log(JSON.stringify(report, null, 1)); process.exit(2); }
+if (args.ini.includes('none')) report.warnings.push('--ini none: a binary answers without the extensions the server loads, so their functions are under definedNowhere and their calls are not in strictArguments; give the configuration file of the server');
 
 const here = dirname(fileURLToPath(import.meta.url));
 // The helper is the only file PHP runs: the files a configuration would add around it are left out.
 // Short tags are read as code whatever the configuration: a server may allow them.
-async function ask(binary, helper, lines) {
+async function ask(binary, helper, lines, ...more) {
   const marker = `--symbols-${process.pid}-${helper}--`;
-  const run = await execPhp(binary.binary, [...binary.config, '-d', 'memory_limit=-1', '-d', 'display_errors=stderr', '-d', 'log_errors=0', '-d', 'auto_prepend_file=', '-d', 'auto_append_file=', '-d', 'short_open_tag=1', join(here, helper), marker], { input: lines.join('\n'), timeout: 600000 });
+  const run = await execPhp(binary.binary, [...binary.config, '-d', 'memory_limit=-1', '-d', 'display_errors=stderr', '-d', 'log_errors=0', '-d', 'auto_prepend_file=', '-d', 'auto_append_file=', '-d', 'short_open_tag=1', join(here, helper), marker, ...more], { input: lines.join('\n'), timeout: 600000 });
   const at = run.stdout.indexOf(marker);
   if (run.failed || at < 0) stop(`${binary.binary}: ${whyFailed(run, binary.binary)}`);
   return run.stdout.slice(at + marker.length);
@@ -133,6 +132,15 @@ const lot = 400;
 const wanted = [...files.values()].map((f) => `${f.own ? 'u' : 'd'}|${f.path}`);
 const read = {};
 for (let from = 0; from < wanted.length; from += lot) Object.assign(read, JSON.parse(await ask(reader, 'symbols.php', wanted.slice(from, from + lot))));
+// Before PHP 8, "#[" opens a comment that runs to the end of its line: the files that hold one are read again by the
+// most recent binary older than 8.0. A file its parser refuses does not run there, and the syntax check names it.
+const older = binaries.filter((b) => b.id < 80000).reduce((a, b) => (!a || b.id > a.id ? b : a), null);
+const asOlder = {};
+if (older) {
+  const marked = wanted.filter((line) => read[line.slice(2)]?.attributeMark);
+  for (let from = 0; from < marked.length; from += lot) Object.assign(asOlder, JSON.parse(await ask(older, 'symbols.php', marked.slice(from, from + lot))));
+  report.attributeLinesAlsoReadBy = older.label;
+}
 report.tokensReadBy = reader.label;
 
 // PHP compares class and function names without case, for the letters A to Z only.
@@ -151,13 +159,26 @@ const loose = [];
 const groups = new Map();
 const dynamic = [];
 const evals = [];
+const hiddenBefore8 = [];
+const useKey = (use) => JSON.stringify([use.k, use.h, use.n, use.alt ?? null]);
+const added = (list, more, key) => { const known = new Set(list.map(key)); return more.filter((item) => !known.has(key(item))); };
 for (const file of files.values()) {
   const found = read[file.path];
   if (!found) { if (file.own) unreadable.push(file.label); continue; }
   for (const name of found.classes) define('c', name, file.label);
   for (const name of found.functions) define('f', name, file.label);
   for (const name of found.constants) define('x', name, file.label);
+  const before8 = asOlder[file.path] && !asOlder[file.path].loose ? asOlder[file.path] : null;
+  if (before8) {
+    const hidden = ['classes', 'functions', 'constants'].flatMap((list) => added(before8[list], found[list], String));
+    if (hidden.length) hiddenBefore8.push({ file: file.label, names: hidden });
+  }
   if (!file.own) continue;
+  if (before8) {
+    found.uses.push(...added(found.uses, before8.uses, useKey));
+    found.calls.push(...added(found.calls, before8.calls, JSON.stringify));
+    found.evals.push(...added(found.evals, before8.evals, String));
+  }
   if (found.loose) loose.push(file.label);
   if (found.dynamic) dynamic.push({ file: file.label, places: found.dynamic });
   if (found.evals.length) evals.push({ file: file.label, lines: found.evals });
@@ -196,7 +217,8 @@ report.namedOnly = [];
 if (neverLoaded) report.definedOnlyInUnloaded = [];
 let onlyOtherCase = 0;
 for (const group of groups.values()) {
-  const definitions = group.readings.map(([kind, name]) => ({ kind, ...defined[kind].get(norm(kind, name)) })).filter((d) => d.files);
+  // A constant some file defines counts as defined whatever its namespace.
+  const definitions = group.readings.map(([kind, name]) => ({ kind, ...defined[kind].get(kind === 'x' ? name.split('\\').pop() : norm(kind, name)) })).filter((d) => d.files);
   const providedBy = binaries.filter((b) => group.readings.some(([kind, name]) => b.provides.has(`${kind}|${norm(kind, name)}`))).map((b) => b.label);
   if (providedBy.length === binaries.length) continue;
   const lacking = binaries.map((b) => b.label).filter((label) => !providedBy.includes(label));
@@ -205,8 +227,10 @@ for (const group of groups.values()) {
     // where the class itself is missing the class is what the report names.
     const ofFile = group.readings[0][0] !== 'x' && defined.c.has(holder(group));
     const withClass = group.readings[0][0] === 'x' ? lacking : lacking.filter((label) => binaries.find((b) => b.label === label).provides.has(`c|${holder(group)}`));
-    if (providedBy.length && !definitions.length && !ofFile && withClass.length && !group.uses.every((use) => use.how === 'attribute')) {
-      report.missing.push({ name: group.name, kind: group.kind, providedBy, missingUnder: withClass, ...shown(group.uses) });
+    // Written only inside attributes, it is looked up by PHP 8 alone: before, the line is a comment.
+    const lookedUp = group.uses.every((use) => use.how === 'attribute') ? withClass.filter((label) => binaries.find((b) => b.label === label).id >= 80000) : withClass;
+    if (providedBy.length && !definitions.length && !ofFile && lookedUp.length) {
+      report.missing.push({ name: group.name, kind: group.kind, providedBy, missingUnder: lookedUp, ...shown(group.uses) });
     }
     continue;
   }
@@ -306,6 +330,7 @@ if (reader.id < strictTypesFrom) {
       'the methods of the classes PHP provides, and a function reached by a callback or by a name built at run time',
       'the arguments that follow an unpacked one (...$list)',
       'a function a file also defines (a polyfill): the declaration read is the one of PHP',
+      'a value that is not a number in a calculation or given to a numeric parameter, and an argument outside the domain the function accepts: both stop from 8.0, only a run with such a value shows them',
     ],
   };
   if (refused.length) report.warnings.push(`${refused.length} calls give a function of PHP a value its parameter refuses as written, a TypeError from 8.0 as soon as the line runs; listed to be read, they do not change the exit code`);
@@ -325,6 +350,10 @@ if (unreadable.length) {
 if (loose.length) {
   report.readWithoutGrammar = loose;
   report.warnings.push(`${loose.length} first-party files are refused by the parser of ${reader.label} (short tags read as code): they are read without its grammar, a reserved word used there as a name may be taken for the keyword, which may add an alert or hide one`);
+}
+if (hiddenBefore8.length) {
+  report.definedOnlyFromPhp8 = hiddenBefore8;
+  report.warnings.push(`${hiddenBefore8.length} files define names on a line that starts with #[, a comment for ${older.label}: these definitions do not exist there, and still count as defined in this report`);
 }
 if (evals.length) {
   report.compiledAtRunTime = evals;

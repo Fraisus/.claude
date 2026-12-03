@@ -335,7 +335,7 @@ function analyse($code, $optional, $builtinTypes)
     $attributeUntil = 0;
     $use = function ($kind, $how, $name, $line, $alt = null) use (&$uses, &$i, &$attributeUntil) {
         // Inside an attribute nothing is looked up unless the code reads the attribute.
-        if ($i < $attributeUntil) {
+        if ($i < $attributeUntil && $kind !== 's') {
             $how = 'attribute';
         }
         // Constants keep their case.
@@ -521,7 +521,7 @@ function analyse($code, $optional, $builtinTypes)
                 $asText = strtolower($member[1]) === 'class';
                 $useClass($text, $line, $asText ? 'name' : 'static');
                 // m: a static call; n: a constant of the class (or a case of an enum).
-                if ($member[0] === 'name' && !$asText && $i >= $attributeUntil && !isset($builtinTypes[strtolower($text)])) {
+                if ($member[0] === 'name' && !$asText && !isset($builtinTypes[strtolower($text)])) {
                     $called = $i + 3 < $count && $tokens[$i + 3][0] === '(';
                     $use($called ? 'm' : 'n', $called ? 'method' : 'constant', resolve_class($text, $ns, $classImports) . '::' . $member[1], $line);
                 }
@@ -552,7 +552,10 @@ function analyse($code, $optional, $builtinTypes)
                 // nothing in the tokens tells them from a constant without hiding real ones.
             } elseif (isset($constantImports[$text])) {
                 $use('x', 'constant', $constantImports[$text], $line);
-            } elseif (!isset($builtinTypes[strtolower($text)]) && strpos(ltrim($text, '\\'), '\\') === false && !($next[0] === ':' && in_array($prev[0], array('(', ',', ';', '{', '}'), true))) {
+            } elseif (strpos(ltrim($text, '\\'), '\\') !== false) {
+                // A constant written with its namespace is that one only: PHP falls back on no other.
+                $use('x', 'constant', resolve_class($text, $ns, $classImports), $line);
+            } elseif (!isset($builtinTypes[strtolower($text)]) && !($next[0] === ':' && in_array($prev[0], array('(', ',', ';', '{', '}'), true))) {
                 // x: a bare name left over is a constant, or a word the binaries will not know (a label, a named argument).
                 $use('x', 'constant', ltrim($text, '\\'), $line);
             }
@@ -583,6 +586,8 @@ foreach (preg_split('/\R/', trim(stream_get_contents(STDIN))) as $entry) {
     if ($entry[0] !== 'u') {
         unset($found['uses'], $found['calls'], $found['evals']);
     }
+    // Before PHP 8 this opens a comment: the caller has such a binary read the file too.
+    $found['attributeMark'] = strpos($code, '#[') !== false;
     $report[portable($path)] = $found;
 }
 echo isset($argv[1]) ? $argv[1] : '', json_encode($report);
