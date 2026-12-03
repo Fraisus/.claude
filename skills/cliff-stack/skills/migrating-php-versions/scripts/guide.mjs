@@ -45,10 +45,11 @@ const text = (html) => html
   .replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 
 // A section runs from its opening to the next one; one that only holds its title and other sections is not listed.
+// One the manual gives no identifier, or the identifier of another page, is named by its place in the page.
 function sections(html, prefix) {
   const openings = [...html.matchAll(/<div\b[^>]*\bclass="sect\d"[^>]*>/g)]
     .map((m) => ({ at: m.index, id: /\bid="([^"]+)"/.exec(m[0])?.[1] }))
-    .filter((o) => o.id?.startsWith(prefix));
+    .map((o, n) => ({ ...o, id: o.id?.startsWith(prefix) ? o.id : `${prefix}#${n + 1}` }));
   // What the site adds under a page (how to contribute, the notes of readers) is not the guide.
   const limit = Math.min(...['class="contribute"', 'id="usernotes"'].map((mark) => html.indexOf(mark)).filter((at) => at >= 0).map((at) => html.lastIndexOf('<', at)), html.length);
   return openings.filter((opening) => opening.at < limit).map((opening, n, kept) => {

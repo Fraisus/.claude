@@ -1,7 +1,7 @@
 // guard-write-scope.mjs - PreToolUse firewall for Bash and PowerShell commands, on every project.
 // Blocks writes outside the project, c:\tmp, ~/.claude, the session scratchpad and the roots listed in
 // ~/.claude/write-scope-extra-roots.txt; blocks system-wide destruction everywhere; lets MySQL writes reach
-// only the project database (wp-config.php DB_NAME or .claude/allowed-db); asks before a shell command
+// only the database the project or an extra root declares (wp-config.php DB_NAME or .claude/allowed-db); asks before a shell command
 // rewrites the security configuration. Reads stay free everywhere.
 // Exit 2 with a JSON reason on stderr blocks, exit 0 allows.
 import { spawnSync } from 'node:child_process';
@@ -131,6 +131,21 @@ function isPathInZone(path, roots) {
   return roots.some((root) => p === root || p.startsWith(`${trimEnd(root, '\\\\')}\\`));
 }
 
+// Roots the user authorized in ~/.claude/write-scope-extra-roots.txt, as written there.
+function extraRoots() {
+  const home = process.env.USERPROFILE;
+  if (!home) return [];
+  const extraRootsFile = joinWin(home, '.claude\\write-scope-extra-roots.txt');
+  if (!existsSync(extraRootsFile)) return [];
+  let lines = [];
+  try {
+    lines = readLines(extraRootsFile);
+  } catch {
+    // unreadable extra roots: no extra zone
+  }
+  return lines.map((raw) => raw.trim()).filter((line) => line && !line.startsWith('#')).map((line) => trimEnd(line.replaceAll('/', '\\'), '\\\\'));
+}
+
 function allowedRoots(project) {
   const roots = [];
   if (project) roots.push(trimEnd(project.replaceAll('/', '\\'), '\\\\').toLowerCase());
@@ -138,21 +153,7 @@ function allowedRoots(project) {
   const home = process.env.USERPROFILE;
   if (home) roots.push(joinWin(home, '.claude').toLowerCase());
   if (process.env.LOCALAPPDATA) roots.push(joinWin(process.env.LOCALAPPDATA, 'Temp\\claude').toLowerCase());
-  if (home) {
-    const extraRootsFile = joinWin(home, '.claude\\write-scope-extra-roots.txt');
-    if (existsSync(extraRootsFile)) {
-      let lines = [];
-      try {
-        lines = readLines(extraRootsFile);
-      } catch {
-        // unreadable extra roots: no extra zone
-      }
-      for (const raw of lines) {
-        const line = raw.trim();
-        if (line && !line.startsWith('#')) roots.push(trimEnd(line.replaceAll('/', '\\'), '\\\\').toLowerCase());
-      }
-    }
-  }
+  roots.push(...extraRoots().map((root) => root.toLowerCase()));
   // Zones and targets share the canonical form: a zone given by its short name covers its long paths, and back.
   return roots.map((root) => trimEnd(normalizePath(root), '\\\\'));
 }
@@ -173,20 +174,29 @@ function projectDatabase(project) {
   return null;
 }
 
-function guardMysql(cmd, projectDb) {
+// The project's database, then the one each authorized extra root declares the same way.
+function allowedDatabases(project) {
+  return [...new Set([project, ...extraRoots()].map(projectDatabase).filter(Boolean))];
+}
+
+function guardMysql(cmd, allowedDbs) {
   if (!match(cmd, String.raw`\b(mysql|mysqldump|mariadb)(\.exe)?\b`)) return;
   const target =
     match(cmd, String.raw`--database[=\s]+(\S+)`) ||
     match(cmd, String.raw`\s-D\s*(\S+)`) ||
     match(cmd, String.raw`USE\s+${BT}?([a-zA-Z0-9_\-]+)${BT}?`) ||
     // positional form, the bare name right before -e (never the value of -u, -h or -P)
-    match(cmd, String.raw`(?<!-[a-zA-Z]|--[a-z\-]{2,20})\s([a-zA-Z0-9_$\-]+)\s+(?:-[NB]\s+)*(-e|--execute)\b`);
+    match(cmd, String.raw`(?<!-[a-zA-Z]|--[a-z\-]{2,20})\s([a-zA-Z0-9_$][a-zA-Z0-9_$\-]*)\s+(?:-[NB]\s+)*(-e|--execute)\b`);
   if (!match(cmd, String.raw`\b(DROP|CREATE|INSERT|UPDATE|DELETE|TRUNCATE|ALTER|GRANT|REVOKE|RENAME)\b`)) return;
-  const targetDb = target ? trimBoth(target[1].toLowerCase(), `${BT}"'`) : '';
-  if (!projectDb) reject(`MySQL write bloqué : pas de DB projet déclarée (wp-config.php DB_NAME ou .claude/allowed-db). cmd: ${head(cmd)}`);
-  if (targetDb && targetDb !== projectDb) reject(`MySQL write bloqué : DB cible '${targetDb}' != DB projet '${projectDb}'`);
+  const clean = (name) => trimBoth(name.toLowerCase(), `${BT}"'`);
+  // CREATE/DROP DATABASE name a base no connection selects: every one of them is a target.
+  const named = matchAll(cmd, String.raw`\b(?:CREATE|DROP)\s+(?:DATABASE|SCHEMA)\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?(${BT}?[a-zA-Z0-9_$\-]+${BT}?)`, 'i').map((m) => clean(m[1]));
+  const targets = [...named, ...(target ? [clean(target[1])] : [])];
+  if (!allowedDbs.length) reject(`MySQL write bloqué : pas de DB projet déclarée (wp-config.php DB_NAME ou .claude/allowed-db). cmd: ${head(cmd)}`);
+  const foreign = targets.find((db) => !allowedDbs.includes(db));
+  if (foreign) reject(`MySQL write bloqué : DB cible '${foreign}' hors des DB autorisées (${allowedDbs.join(', ')})`);
   // fail closed: an undeterminable database may be any base (a qualified other_db.table)
-  if (!targetDb) reject(`MySQL write bloqué : DB cible indéterminable (utilise mysql <db> -e ..., -D ou USE). cmd: ${head(cmd)}`);
+  if (!targets.length) reject(`MySQL write bloqué : DB cible indéterminable (utilise mysql <db> -e ..., -D ou USE). cmd: ${head(cmd)}`);
 }
 
 // Paths of one command segment with their index, quoted ones first and blanked before the unquoted scan.
@@ -211,7 +221,7 @@ run((payload) => {
   // The zone is CLAUDE_PROJECT_DIR alone, as in the PowerShell version: never the payload's cwd.
   const project = process.env.CLAUDE_PROJECT_DIR && existsSync(process.env.CLAUDE_PROJECT_DIR) ? process.env.CLAUDE_PROJECT_DIR : null;
   const roots = allowedRoots(project);
-  const projectDb = projectDatabase(project);
+  const allowedDbs = allowedDatabases(project);
 
   // 0. System-wide destruction, blocked everywhere, even without a path.
   for (const [rx, why] of SYSTEM_KILL) {
@@ -234,7 +244,7 @@ run((payload) => {
   }
 
   // 1. MySQL, before the path scan.
-  guardMysql(cmd, projectDb);
+  guardMysql(cmd, allowedDbs);
 
   // 2a. A shell write to the security configuration asks a human (the harness prompt, never a file the model writes).
   // Detection by name only: an indirect write slips through, the primary barrier stays the Edit/Write ask rules.

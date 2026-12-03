@@ -565,6 +565,45 @@ function analyse($code, $optional, $builtinTypes)
     return $out;
 }
 
+/** Lines where a comment opened by "#[" holds code after its closing bracket: under the binary that reads it so,
+ *  that code (a method, a constant, a statement) does not exist. Empty under PHP 8, where "#[" is no comment. */
+function code_after_attribute_comment($code)
+{
+    $lines = array();
+    foreach (@token_get_all($code) as $token) {
+        if (!is_array($token) || $token[0] !== T_COMMENT || strncmp($token[1], '#[', 2) !== 0) {
+            continue;
+        }
+        if (attribute_comment_hides_code($token[1])) {
+            $lines[] = $token[2];
+        }
+    }
+    return $lines;
+}
+
+/** The comment is read as code without its "#": a bracket inside a string closes nothing, and what follows the
+ *  attribute counts only when it is neither a comment nor another attribute with nothing behind it. */
+function attribute_comment_hides_code($comment)
+{
+    $depth = 0;
+    $closed = false;
+    foreach (array_slice(@token_get_all('<?php ' . substr($comment, 1)), 1) as $token) {
+        $text = is_array($token) ? $token[1] : $token;
+        if (!$closed) {
+            $depth += $text === '[' ? 1 : ($text === ']' ? -1 : 0);
+            $closed = $depth === 0;
+            continue;
+        }
+        if (!is_array($token) || ($token[0] !== T_WHITESPACE && $token[0] !== T_COMMENT && $token[0] !== T_DOC_COMMENT)) {
+            return true;
+        }
+        if ($token[0] === T_COMMENT && strncmp($text, '#[', 2) === 0) {
+            return attribute_comment_hides_code($text);
+        }
+    }
+    return false;
+}
+
 foreach (array('token_get_all' => 'tokenizer', 'json_encode' => 'json') as $function => $extension) {
     if (!function_exists($function)) {
         fwrite(STDERR, 'the ' . $extension . ' extension is not loaded by this binary');
@@ -588,6 +627,8 @@ foreach (preg_split('/\R/', trim(stream_get_contents(STDIN))) as $entry) {
     }
     // Before PHP 8 this opens a comment: the caller has such a binary read the file too.
     $found['attributeMark'] = strpos($code, '#[') !== false;
+    $found['codeAfterAttribute'] = $found['attributeMark'] ? code_after_attribute_comment($code) : array();
+    $found['grammar'] = defined('TOKEN_PARSE');
     $report[portable($path)] = $found;
 }
 echo isset($argv[1]) ? $argv[1] : '', json_encode($report);

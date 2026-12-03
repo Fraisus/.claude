@@ -24,5 +24,23 @@ Assert-Scope 'http URL plus a write outside: blocked' 2 'Set-Content -LiteralPat
 Assert-Scope 'file:/// string inside an in-zone write: allowed' 0 "Set-Content -LiteralPath `"$inZone`" -Value `"import('file:///`$pw')`""
 Assert-Scope 'http URL inside an in-zone write: allowed' 0 "Set-Content -LiteralPath `"$inZone`" -Value http://localhost/site/"
 
+# MySQL: the project's database and the one an authorized extra root declares, nothing else.
+$fakeHome = Join-Path $env:TEMP 'claude-scope-test-home'
+$extraSite = Join-Path $env:TEMP 'claude-scope-test-extra-site'
+New-Item -ItemType Directory -Force (Join-Path $fakeHome '.claude'), $env:CLAUDE_PROJECT_DIR, $extraSite | Out-Null
+Set-Content -LiteralPath (Join-Path $env:CLAUDE_PROJECT_DIR 'wp-config.php') -Value "define( 'DB_NAME', 'proj_db' );" -Encoding utf8
+Set-Content -LiteralPath (Join-Path $extraSite 'wp-config.php') -Value "define( 'DB_NAME', 'extra_db' );" -Encoding utf8
+Set-Content -LiteralPath (Join-Path $fakeHome '.claude\write-scope-extra-roots.txt') -Value "# test`n$extraSite" -Encoding utf8
+$realHome = $env:USERPROFILE; $env:USERPROFILE = $fakeHome
+Assert-Scope 'mysql write to a foreign database: blocked' 2 'mysql -uroot other_db -e "DELETE FROM t"'
+Assert-Scope 'CREATE DATABASE foreign: blocked' 2 'mysql -uroot -e "CREATE DATABASE other_db"'
+Assert-Scope 'CREATE DATABASE allowed then foreign: blocked' 2 'mysql -uroot -e "CREATE DATABASE extra_db; CREATE DATABASE other_db"'
+Assert-Scope 'option value taken for no database, write undeterminable: blocked' 2 'mysql -uroot -proot -e "DELETE FROM other_db.t"'
+Assert-Scope 'mysql write to the project database: allowed' 0 'mysql -uroot proj_db -e "DELETE FROM t"'
+Assert-Scope 'mysql write to an extra root database: allowed' 0 'mysql -uroot extra_db -e "DELETE FROM t"'
+Assert-Scope 'CREATE DATABASE IF NOT EXISTS of an extra root: allowed' 0 'mysql -uroot -e "CREATE DATABASE IF NOT EXISTS extra_db CHARACTER SET utf8mb4"'
+$env:USERPROFILE = $realHome
+Remove-Item -Recurse -Force $fakeHome, $extraSite, $env:CLAUDE_PROJECT_DIR
+
 Write-Host "$($script:n - $script:ko)/$($script:n) OK"
 if ($script:ko -eq 0) { exit 0 } else { exit 1 }

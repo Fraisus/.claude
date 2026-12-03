@@ -1037,6 +1037,28 @@ test('symbols: a constant inside an attribute, behind namespace\\ or after a "#[
   });
   assert.deepEqual(lines.json.missing.map((s) => s.name), ['Dom\\HTML_NO_DEFAULT_NS', 'T_NAME_FULLY_QUALIFIED']);
   assert.deepEqual(lines.json.definedOnlyFromPhp8.map((f) => [f.file, f.names]), [['src/a.php', ['Flag']]]);
+  // A method or a class constant has no name to compare: its line is what the report gives.
+  const members = symbolsOf('symbols-attribute-members', {
+    'src/a.php': 'class C implements \\Countable {\n#[\\ReturnTypeWillChange] public function count() { return 0; }\n#[\\Deprecated] // kept for the old callers\nconst OLD = 1;\n}',
+  });
+  assert.deepEqual(members.json.definedOnlyFromPhp8, [{ file: 'src/a.php', lines: [3], names: [] }]);
+  // A bracket inside a string, a second attribute, a comment after the attribute.
+  const brackets = symbolsOf('symbols-attribute-brackets', {
+    'src/a.php': "class C {\n#[A] #[B] public function m() { return 0; }\n#[A('[')] const X = 1;\n}",
+    'src/b.php': "#[A] /* note */\nfunction f() {}\n#[A(']')]\nfunction g() {}\n#[A] #[B]\nfunction h() {}",
+  });
+  assert.deepEqual(brackets.json.definedOnlyFromPhp8, [{ file: 'src/a.php', lines: [3, 4], names: [] }]);
+});
+
+test('symbols: a binary older than 7.0, which has no grammar to ask, still tells what a "#[" line hides', { skip: needsPhp || (php5 ? false : 'needs a PHP 5 binary') }, () => {
+  const m = symbolProject('symbols-attribute-php5', { 'src/a.php': '#[Attribute] class Flag {}\nnew Flag();' });
+  const r = run('symbol-check.mjs', [m, '--php', php5.path, '--ini', 'none', '--php', target.path, '--ini', 'none']);
+  assert.deepEqual(r.json.definedOnlyFromPhp8, [{ file: 'src/a.php', lines: [2], names: ['Flag'] }]);
+  assert.equal(r.json.attributeLinesAlsoReadBy.includes('5.'), true);
+  // What it reads inside an attribute written over several lines is not a use.
+  const spread = symbolProject('symbols-attribute-php5-spread', { 'src/a.php': '#[Route(\nHome::class\n)]\nfunction h() {}\nh();' });
+  const quiet = run('symbol-check.mjs', [spread, '--php', php5.path, '--ini', 'none', '--php', target.path, '--ini', 'none']);
+  assert.deepEqual([quiet.code, quiet.json.definedNowhere ?? []], [0, []]);
 });
 
 test('symbols: with a coverage report, code outside the perimeter counts as loaded only when the run loaded it, a report of another root is refused', { skip: needsPhp }, () => {
@@ -1079,6 +1101,22 @@ test('guide: every page of each version crossed is saved, a section left unanswe
   const gap = run('guide.mjs', ['fetch', '--from', '7.2', '--to', '8.0', '--out', join(work, 'guide-gap'), '--base', copy]);
   assert.deepEqual([gap.code, gap.json.versions.map((v) => v.version), gap.json.failed.length], [1, ['7.4', '8.0'], 2]);
   for (const [from, to] of [['7', '8.0'], ['7.4', 'foo'], ['8.1', '8.0'], ['8.0', '8.0']]) assert.equal(run('guide.mjs', ['fetch', '--from', from, '--to', to, '--out', join(work, 'guide-bad'), '--base', copy]).code, 2);
+});
+
+test('guide: a section the manual leaves without an identifier, or with the one of another page, is its own section', () => {
+  const copy = join(work, 'manual-anonymous');
+  put(join(copy, 'appendices.html'), '<a href="migration83.html">a</a><a href="migration84.html">b</a>');
+  put(join(copy, 'migration84.html'), '<a href="migration84.deprecated.html">a</a>');
+  put(join(copy, 'migration84.deprecated.html'), '<div class="sect1" id="migration84.deprecated"><h2 class="title">Deprecated</h2>'
+    + '<div class="sect2" id="migration84.deprecated.core"><h3 class="title">Core</h3><p>first</p></div>'
+    + '<div class="sect2"><h3 class="title">Curl</h3><p>second</p></div>'
+    + '<div class="sect2" id="migration83.deprecated.date"><h3 class="title">Date</h3><p>third</p></div></div>');
+  const out = join(work, 'guide-anonymous');
+  const fetched = run('guide.mjs', ['fetch', '--from', '8.3', '--to', '8.4', '--out', out, '--base', copy]);
+  assert.deepEqual([fetched.code, fetched.json.sectionsToAnswer], [0, 3]);
+  const notes = put(join(work, 'guide-anonymous-notes.json'), JSON.stringify({ 'migration84.deprecated.core': { occurrences: 0 } }));
+  const checked = run('guide.mjs', ['check', join(out, 'guide.json'), notes]);
+  assert.deepEqual([checked.code, checked.json.unanswered.map((s) => [s.id, s.title])], [1, [['migration84.deprecated#3', 'Curl'], ['migration84.deprecated#4', 'Date']]]);
 });
 
 test('configuration: the startup warnings of a server file reach neither its log nor the output of a step', { skip: needsPhp }, () => {

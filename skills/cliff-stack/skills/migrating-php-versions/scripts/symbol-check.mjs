@@ -11,7 +11,8 @@
 // definedOnlyInUnloaded (--coverage): used by code a run loaded, defined only in files that run never loaded.
 // quoted: names found only as text ('name', 'Class::method'); namedOnly: classes defined nowhere that only an
 // attribute names, which PHP never looks up. Both are listed to be read and do not change the exit code.
-// definedOnlyFromPhp8: names defined on a line starting with #[, a comment before PHP 8; listed, not counted.
+// definedOnlyFromPhp8: lines starting with #[ that hold code after the attribute, a comment before PHP 8, and the
+// names they define; listed, not counted.
 // How a name is used: new, static, extends, trait, call (PHP stops when it is missing); type, catch, instanceof
 // (PHP goes on until a value meets the type, or the branch no longer matches); name (Name::class, a callback or
 // a text); attribute (looked up only when the code reads the attribute); string.
@@ -133,13 +134,14 @@ const wanted = [...files.values()].map((f) => `${f.own ? 'u' : 'd'}|${f.path}`);
 const read = {};
 for (let from = 0; from < wanted.length; from += lot) Object.assign(read, JSON.parse(await ask(reader, 'symbols.php', wanted.slice(from, from + lot))));
 // Before PHP 8, "#[" opens a comment that runs to the end of its line: the files that hold one are read again by the
-// most recent binary older than 8.0. A file its parser refuses does not run there, and the syntax check names it.
+// most recent binary older than 8.0. A file its parser refuses does not run there, and the syntax check names it;
+// before 7.0 a binary has no parser to ask: its reading tells what a "#[" line hides, its uses are not added.
 const older = binaries.filter((b) => b.id < 80000).reduce((a, b) => (!a || b.id > a.id ? b : a), null);
 const asOlder = {};
 if (older) {
   const marked = wanted.filter((line) => read[line.slice(2)]?.attributeMark);
   for (let from = 0; from < marked.length; from += lot) Object.assign(asOlder, JSON.parse(await ask(older, 'symbols.php', marked.slice(from, from + lot))));
-  report.attributeLinesAlsoReadBy = older.label;
+  if (marked.length) report.attributeLinesAlsoReadBy = older.label;
 }
 report.tokensReadBy = reader.label;
 
@@ -168,13 +170,13 @@ for (const file of files.values()) {
   for (const name of found.classes) define('c', name, file.label);
   for (const name of found.functions) define('f', name, file.label);
   for (const name of found.constants) define('x', name, file.label);
-  const before8 = asOlder[file.path] && !asOlder[file.path].loose ? asOlder[file.path] : null;
+  const before8 = asOlder[file.path] && (!asOlder[file.path].loose || !asOlder[file.path].grammar) ? asOlder[file.path] : null;
   if (before8) {
-    const hidden = ['classes', 'functions', 'constants'].flatMap((list) => added(before8[list], found[list], String));
-    if (hidden.length) hiddenBefore8.push({ file: file.label, names: hidden });
+    const names = ['classes', 'functions', 'constants'].flatMap((list) => added(before8[list], found[list], String));
+    if (names.length || before8.codeAfterAttribute.length) hiddenBefore8.push({ file: file.label, lines: before8.codeAfterAttribute, names });
   }
   if (!file.own) continue;
-  if (before8) {
+  if (before8 && !before8.loose) {
     found.uses.push(...added(found.uses, before8.uses, useKey));
     found.calls.push(...added(found.calls, before8.calls, JSON.stringify));
     found.evals.push(...added(found.evals, before8.evals, String));
@@ -353,7 +355,7 @@ if (loose.length) {
 }
 if (hiddenBefore8.length) {
   report.definedOnlyFromPhp8 = hiddenBefore8;
-  report.warnings.push(`${hiddenBefore8.length} files define names on a line that starts with #[, a comment for ${older.label}: these definitions do not exist there, and still count as defined in this report`);
+  report.warnings.push(`${hiddenBefore8.length} files hold code on a line that starts with #[, a comment for ${older.label}: what the line defines (a class, a function, a method, a constant) or runs does not exist there, and still counts as defined in this report`);
 }
 if (evals.length) {
   report.compiledAtRunTime = evals;
