@@ -190,11 +190,13 @@ function guardMysql(cmd, allowedDbs) {
   if (!match(cmd, String.raw`\b(mysql|mysqldump|mariadb)(\.exe)?\b`)) return;
   const target =
     match(cmd, String.raw`--database[=\s]+(\S+)`) ||
-    match(cmd, String.raw`\s-D\s*(\S+)`) ||
+    // case-sensitive: -d is another program's option (php -d, mysqldump -d)
+    matchAll(cmd, String.raw`\s-D\s*(\S+)`)[0] ||
     match(cmd, String.raw`USE\s+${BT}?([a-zA-Z0-9_\-]+)${BT}?`) ||
     // positional form, the bare name right before -e (never the value of -u, -h or -P)
     match(cmd, String.raw`(?<!-[a-zA-Z]|--[a-z\-]{2,20})\s([a-zA-Z0-9_$][a-zA-Z0-9_$\-]*)\s+(?:-[NB]\s+)*(-e|--execute)\b`);
-  if (!match(cmd, String.raw`\b(DROP|CREATE|INSERT|UPDATE|DELETE|TRUNCATE|ALTER|GRANT|REVOKE|RENAME)\b`)) return;
+  // SQL words only: never part of an option name (--skip-extended-insert, --add-drop-table)
+  if (!match(cmd, String.raw`(?<![\w-])(DROP|CREATE|INSERT|UPDATE|DELETE|TRUNCATE|ALTER|GRANT|REVOKE|RENAME)(?![\w-])`)) return;
   const clean = (name) => trimBoth(name.toLowerCase(), `${BT}"'`);
   // CREATE/DROP DATABASE name a base no connection selects: every one of them is a target.
   const named = matchAll(cmd, String.raw`\b(?:CREATE|DROP)\s+(?:DATABASE|SCHEMA)\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?(${BT}?[a-zA-Z0-9_$\-]+${BT}?)`, 'i').map((m) => clean(m[1]));

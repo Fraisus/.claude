@@ -52,6 +52,9 @@ Assert-Scope 'option value taken for no database, write undeterminable: blocked'
 Assert-Scope 'mysql write to the project database: allowed' 0 'mysql -uroot proj_db -e "DELETE FROM t"'
 Assert-Scope 'mysql write to an extra root database: allowed' 0 'mysql -uroot extra_db -e "DELETE FROM t"'
 Assert-Scope 'CREATE DATABASE IF NOT EXISTS of an extra root: allowed' 0 'mysql -uroot -e "CREATE DATABASE IF NOT EXISTS extra_db CHARACTER SET utf8mb4"'
+Assert-Scope 'SQL word inside an option name, read only: allowed' 0 "mysqldump -uroot -proot --skip-extended-insert --add-drop-table --result-file=`"$zone/d.sql`" other_db"
+Assert-Scope 'php -d is no database option: allowed' 0 "php -d zend_extension=C:/MAMP/bin/php/ext/x.dll -r 1; mysqldump -uroot proj_db --result-file=`"$zone/d.sql`""
+Assert-Scope 'mysql -D foreign with a write: blocked' 2 'mysql -uroot -D other_db -e "DELETE FROM t"'
 $env:USERPROFILE = $realHome
 Remove-Item -Recurse -Force $fakeHome, $extraSite, $env:CLAUDE_PROJECT_DIR
 

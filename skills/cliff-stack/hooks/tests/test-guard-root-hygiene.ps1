@@ -58,6 +58,12 @@ Assert-Root 'mkdir of a new root folder: blocked' 2 'Bash' 'mkdir -p nouveau/kit
 Assert-Root 'remote mkdir of a rooted POSIX path: allowed' 0 'Bash' "ssh host 'mkdir -p /root/kit/models'"
 Assert-Root 'remote rooted path in a PowerShell string: allowed' 0 'PowerShell' "ssh.exe host 'chmod 0755 /root/tool; mkdir -p /root/kit/models'"
 
+# A variable named like a command is an assignment, not the command.
+Assert-Root 'md of a new root folder: blocked' 2 'PowerShell' 'md nouveau'
+Assert-Root 'variable MD assigned by a substitution: allowed' 0 'Bash' 'MD=$(ls C:/x/mysqldump.exe 2>/dev/null | head -1); echo "$MD"'
+Assert-Root 'variable CP assigned, then read: allowed' 0 'Bash' 'CP=a b; echo "$CP"'
+Assert-Root 'cp to a new root file: blocked' 2 'Bash' 'cp sub/x.txt nouveau.txt'
+
 Write-Host "$($script:n - $script:ko)/$($script:n) OK"
 Remove-Item -LiteralPath $project -Recurse -Force
 if ($script:ko -eq 0) { exit 0 } else { exit 1 }

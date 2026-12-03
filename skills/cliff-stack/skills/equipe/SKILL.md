@@ -41,7 +41,7 @@ Le thread principal orchestre et écrit les contrats partagés ; chaque sous-age
 - Le principal note par lot, dans le plan ou le suivi du projet : lancement, refus, entrée au tronc, défauts bloquants trouvés après ; sans ces dates, un changement de méthode ne se juge pas.
 - Le principal dit à l'utilisateur ce qui a été trouvé et corrigé ; un écart ancien trouvé en chemin (défaut, essai rouge, dette en hausse) se corrige aussi, dans la foulée ; seuls une idée, ou ce qui attend une décision de l'utilisateur, vont à la file des écarts du projet.
 - Lance la vérification déclarée du plan.
-- Une seule relecture finale quand le projet l'exige (sécurité, machines, adversaire), à contexte vierge, sur les lignes changées.
+- Relecture adverse finale (`independent-critic`), une seule, à contexte vierge, sur les lignes changées de toute l'équipe : inscrite au plan dès le cadrage quand un cas de sa description s'applique (code partagé entre projets, run long sans surveillance, sécurité, action irréversible), sans attendre que l'utilisateur la demande.
 
 ## 4. Escalader (en cours de route)
 - Un ouvrier ne monte rien : il rend un signal (`hors_zone_requis`, `contrat_insuffisant`, `echec_repete`, `fanout_homogene`). Le principal lit, réécrit le plan, relance la zone à neuf au bon palier. L'état transmis est le plan plus les diffs déjà produits, jamais le contexte vivant d'un agent.

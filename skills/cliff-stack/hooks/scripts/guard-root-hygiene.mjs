@@ -76,8 +76,9 @@ const WRITING_CMDLET = rx(String.raw`${B}(Out-File|Set-Content|Add-Content|New-I
 const PATH_PARAM = /-(File|Literal)?Path\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|<>]+))/i;
 const VALUE_PARAMS = /^\S+|\s-(ItemType|Type|Value|Name|Encoding|Width|InputObject)\s+(?:"[^"]*"|'[^']*'|\S+)/gi;
 const POSITIONAL = /(?<!\S)(?:"([^"]+)"|'([^']+)'|([^\s;&|<>-][^\s;&|<>]*))/g;
-const MKDIR = rx(String.raw`(?:^|\s)(mkdir|md)${B}(?<args>[^;&|\r\n]*)`, 'g');
-const COPY_MOVE = rx(String.raw`${B}(cp|mv|copy|move|xcopy|robocopy|Copy-Item|Move-Item)${B}(?<args>[^;&|\r\n]*)`, 'g');
+// A command name is followed by a blank or the end: MD=$(...) and CP=... are assignments, not mkdir or cp.
+const MKDIR = rx(String.raw`(?:^|\s)(mkdir|md)(?=\s|$)(?<args>[^;&|\r\n]*)`, 'g');
+const COPY_MOVE = rx(String.raw`${B}(cp|mv|copy|move|xcopy|robocopy|Copy-Item|Move-Item)(?=\s|$)(?<args>[^;&|\r\n]*)`, 'g');
 const COPY_ARG = /(?:"([^"]+)"|'([^']+)'|([^\s;&|<>-][^\s;&|<>]*))/g;
 const CD = /^(cd|chdir|pushd|popd|set-location|sl|push-location|pop-location)(?=\s|$)([^\n]*)$/i;
 const CD_ARG = /"([^"]*)"|'([^']*)'|(\S+)/g;
