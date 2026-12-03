@@ -24,6 +24,19 @@ Assert-Scope 'http URL plus a write outside: blocked' 2 'Set-Content -LiteralPat
 Assert-Scope 'file:/// string inside an in-zone write: allowed' 0 "Set-Content -LiteralPath `"$inZone`" -Value `"import('file:///`$pw')`""
 Assert-Scope 'http URL inside an in-zone write: allowed' 0 "Set-Content -LiteralPath `"$inZone`" -Value http://localhost/site/"
 
+# A target outside the zones stays one however it is written, and next to a target inside them.
+$zone = (Split-Path $inZone) -replace '\\', '/'
+Assert-Scope 'redirection glued to its target: blocked' 2 'echo x >D:/evil/x'
+Assert-Scope 'source a move takes away: blocked' 2 "mv D:/evil/x `"$zone/here`""
+Assert-Scope 'find that deletes, next to an in-zone target: blocked' 2 "find D:/evil -name x -delete; touch `"$zone/a`""
+Assert-Scope 'empty quotes inside a path: blocked' 2 'rm D:""/evil/x'
+Assert-Scope 'path cut by quotes: blocked' 2 'rm "D:"/evil/x'
+Assert-Scope 'network path written with slashes: blocked' 2 'rm -r //server/share/x'
+Assert-Scope 'zone left after its closing quote: blocked' 2 "rm -r `"$zone`"/../../x"
+Assert-Scope 'find that only reads, next to an in-zone target: allowed' 0 "find D:/other -name x; rm `"$zone/a`""
+Assert-Scope 'copy from outside into the zone: allowed' 0 "cp D:/other/x `"$zone/x`""
+Assert-Scope 'arrow function and object operator are no redirection: allowed' 0 'node -e "const f = (a) => a" ; php -r "echo $o->name;"'
+
 # MySQL: the project's database and the one an authorized extra root declares, nothing else.
 $fakeHome = Join-Path $env:TEMP 'claude-scope-test-home'
 $extraSite = Join-Path $env:TEMP 'claude-scope-test-extra-site'

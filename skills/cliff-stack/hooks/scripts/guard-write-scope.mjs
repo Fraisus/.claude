@@ -23,6 +23,11 @@ const PATH_RX = String.raw`(?:[A-Za-z]:[\\/]${NOT_PATH}+|/[a-z]/${NOT_PATH}+|//[
 // Quoted paths may hold spaces; group 1 is the inside.
 const QUOTED_PATH_RX = String.raw`["']((?:[A-Za-z]:[\\/]|//?[a-z]/|\\\\)[^"']*)["']`;
 
+// What starts an absolute path once the quotes of a shell word are removed; "//name" is a network path.
+const ABSOLUTE_RX = String.raw`^(?:[A-Za-z]:[\\/]|/[a-z]/|//[^/\\\s]|\\\\[^/\\\s])`;
+// find acts on what it walks only with one of these.
+const FIND_ACTING_RX = String.raw`\bfind\b(?<args>[^;&|\r\n]*\s-(?:delete|exec|execdir|ok|okdir)\b[^;&|\r\n]*)`;
+
 const SYSTEM_KILL = [
   [String.raw`\bformat(\.com)?\s+[a-z]:`, "format d'un volume"],
   [String.raw`\bdiskpart\b`, 'diskpart (gestion partitions)'],
@@ -47,14 +52,16 @@ const DESTRUCTIVE = [
   // cmd.exe builtins and PowerShell aliases of Remove-Item, purging robocopy
   String.raw`\bdel\s+`, String.raw`\berase\s+`, String.raw`\brd\s+`, String.raw`\brobocopy\b[^\n]*\s/(mir|purge)\b`,
   // redirection to a file, not to a standard stream
-  String.raw`(?<![0-9&])>{1,2}\s+(?!/dev/null|&\d|/dev/stderr|/dev/stdout)(?=["'A-Za-z\./~$\\])`,
+  String.raw`(?<![0-9&=\->])>{1,2}\s*(?!/dev/null|&\d|/dev/stderr|/dev/stdout)(?=["'A-Za-z\./~$\\])`,
+  FIND_ACTING_RX,
   String.raw`\bRemove-Item\b`, String.raw`\bDelete-Item\b`, String.raw`\bOut-File\b`, String.raw`\bSet-Content\b`,
   String.raw`\bAdd-Content\b`, String.raw`\bClear-Content\b`, String.raw`\bNew-Item\b`, String.raw`\bCopy-Item\b`,
   String.raw`\bMove-Item\b`, String.raw`\bRename-Item\b`, String.raw`\bWrite-Host\b\s+[^\n]*\s+>`,
 ];
 
-// Families that mutate in place: every path of their own segment is a target. cp and mv only deposit on their last path.
-const IN_PLACE_RX = String.raw`\b(rm|rmdir|del|erase|rd|shred|truncate|chmod|chown|dd|touch|mkdir|ln|Remove-Item|Delete-Item|Clear-Content|Set-Content|Add-Content|Out-File|New-Item|Rename-Item)\b(?<args>[^;&|\r\n]*)`;
+// Families that mutate in place: every path of their own segment is a target, the source a move takes away included.
+// A copy only deposits on its last path.
+const IN_PLACE_RX = String.raw`\b(rm|rmdir|del|erase|rd|shred|truncate|chmod|chown|dd|touch|mkdir|ln|mv|move|Move-Item|Remove-Item|Delete-Item|Clear-Content|Set-Content|Add-Content|Out-File|New-Item|Rename-Item)\b(?<args>[^;&|\r\n]*)`;
 
 const head = (cmd) => cmd.slice(0, 160);
 const trimEnd = (text, chars) => text.replace(new RegExp(`[${chars}]+$`), '');
@@ -114,8 +121,8 @@ function normalizePath(path) {
   let p = trimBoth(path, `"'`);
   const msys = match(p, String.raw`^/([a-z])/([^\n]*)${END}`);
   if (msys) p = `${msys[1]}:\\${msys[2].replaceAll('/', '\\')}`;
-  // Keep the UNC prefix \\server\share: without it the network path would pass for a relative one.
-  const isUnc = p.startsWith('\\\\');
+  // Keep the UNC prefix \\server\share, written with either slash: without it the network path would pass for a relative one.
+  const isUnc = /^[\\/]{2}[^\\/]/.test(p);
   p = p.replaceAll('/', '\\').replace(/\\{2,}/g, '\\');
   if (isUnc) p = `\\${p}`;
   if (match(p, String.raw`^[A-Za-z]:\\`)) p = resolveCanonicalPath(p);
@@ -199,6 +206,37 @@ function guardMysql(cmd, allowedDbs) {
   if (!targets.length) reject(`MySQL write bloqué : DB cible indéterminable (utilise mysql <db> -e ..., -D ou USE). cmd: ${head(cmd)}`);
 }
 
+// Absolute paths among the words of a command as the shell joins them: quoted and bare parts written side by side
+// make one word, so a path cut by quotes, or continued after its closing quote, is read whole.
+function wordPaths(text) {
+  const found = [];
+  let word = '';
+  let start = -1;
+  let quote = null;
+  const flush = () => {
+    if (match(word, ABSOLUTE_RX)) found.push({ value: word, index: start });
+    word = '';
+    start = -1;
+  };
+  for (let at = 0; at < text.length; at++) {
+    const char = text[at];
+    if (quote) {
+      if (char === quote) quote = null;
+      else word += char;
+    } else if (char === '"' || char === "'") {
+      if (start < 0) start = at;
+      quote = char;
+    } else if (/[\s;&|<>]/.test(char)) {
+      flush();
+    } else {
+      if (start < 0) start = at;
+      word += char;
+    }
+  }
+  flush();
+  return found;
+}
+
 // Paths of one command segment with their index, quoted ones first and blanked before the unquoted scan.
 function segmentPaths(segment) {
   const found = [];
@@ -208,6 +246,7 @@ function segmentPaths(segment) {
     rest = rest.slice(0, m.index) + ' '.repeat(m[0].length) + rest.slice(m.index + m[0].length);
   }
   for (const m of matchAll(rest, PATH_RX)) found.push({ value: m[0], index: m.index });
+  for (const path of wordPaths(segment)) if (!found.some((known) => known.value === path.value)) found.push(path);
   return found;
 }
 
@@ -268,6 +307,7 @@ run((payload) => {
     cmdNoQuoted = cmdNoQuoted.replaceAll(m[0], ' ');
   }
   for (const m of matchAll(cmdNoQuoted, PATH_RX)) collected.push(m[0]);
+  for (const { value } of wordPaths(cmd)) if (!collected.includes(value)) collected.push(value);
 
   // 2b. Protected system paths.
   for (const pv of collected) {
@@ -302,8 +342,10 @@ run((payload) => {
 
   // 2e. A path outside the zones is a threat only as a write target, never as a read source.
   const writeTargets = deposits.map(normalizePath);
-  for (const m of matchAll(cmd, IN_PLACE_RX, 'i')) {
-    for (const { value } of segmentPaths(m.groups.args)) writeTargets.push(normalizePath(value));
+  for (const rx of [IN_PLACE_RX, FIND_ACTING_RX]) {
+    for (const m of matchAll(cmd, rx, 'i')) {
+      for (const { value } of segmentPaths(m.groups.args)) writeTargets.push(normalizePath(value));
+    }
   }
 
   // 3. Every absolute path found. Without any identifiable target, any path outside the zones blocks (fail closed).
