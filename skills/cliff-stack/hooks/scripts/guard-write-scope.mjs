@@ -252,25 +252,25 @@ function segmentPaths(segment) {
   return found;
 }
 
-// Home and environment values a target may name. Read from this process: they are what the shell starts with.
+// Home as the shell starts with it.
 const ENV_HOME = process.env.USERPROFILE || process.env.HOME || '';
-const envValue = (name) => (/^home$/i.test(name) ? ENV_HOME : process.env[name] || '');
 
-// A write target with every expansion it holds. The shell may rebind any variable in ways no static reading sees,
-// so an expansion never makes a target known: it marks it opaque (step 3 stays closed), and the home and environment
-// values it would take by default are added as targets of their own, checked like any written path.
-function expandTarget(text) {
-  const refRx = String.raw`(?<![\w~])~(?=[\\/\s"']|$)|\$\{?env:(\w+)\}?|\$\{(\w+)\}|\$(\w+)|%(\w+)%|\$[{(@*#?$!-]|${BT}`;
+// Expansions in a write target. The shell may rebind any variable in ways no static reading sees, so an expansion
+// never makes a target known: it marks it opaque (step 3 stays closed). Home and named environment values (~, $HOME,
+// $env:X, %X%) are also returned at their default value, as targets of their own; a bare $name never maps to one.
+function expandTarget(text, ps) {
+  // PowerShell: what a writer receives as content is no target, and a backtick only escapes.
+  const scan = ps ? text.replace(/-(Value|InputObject)\s+(?:"[^"]*"|'[^']*'|\S+)/gi, ' ') : text;
+  const refRx = String.raw`(?<![\w~])~(?=[\\/\s"']|$)|\$\{?env:(\w+)\}?|\$\{?(home)\}?(?!\w)|%(\w+)%|\$(?!(?:true|false|null)(?!\w))[\w{(@*#?$!-]${ps ? '' : `|${BT}`}`;
   let opaque = false;
-  const extra = [];
-  for (const m of matchAll(text, refRx, 'i')) {
-    if (/^(true|false|null)$/i.test(m[3] ?? '')) continue;
+  const extras = [];
+  for (const m of matchAll(scan, refRx, 'i')) {
     opaque = true;
-    const value = m[0] === '~' ? ENV_HOME : envValue(m[1] ?? m[2] ?? m[3] ?? m[4] ?? '');
-    const rest = text.slice(m.index + m[0].length).match(/^[^\s"';&|]*/)[0];
-    if (value) extra.push(`'${value}${rest}'`);
+    const value = m[0] === '~' || m[2] ? ENV_HOME : process.env[m[1] ?? m[3] ?? ''] ?? '';
+    const rest = scan.slice(m.index + m[0].length).match(/^[^\s"';&|]*/)[0];
+    if (value) extras.push(`${value}${rest}`);
   }
-  return { text: extra.length ? `${text} ${extra.join(' ')}` : text, opaque };
+  return { extras, opaque };
 }
 
 run((payload) => {
@@ -350,7 +350,7 @@ run((payload) => {
   }
   // Recursive or forced rm whose target is an unresolved substitution, looked for in that rm's own arguments only.
   for (const m of matchAll(cmd, String.raw`\brm\b(?<args>[^;&|\r\n]*)`)) {
-    const rmArgs = expandTarget(m.groups.args).text;
+    const rmArgs = m.groups.args;
     if (match(rmArgs, String.raw`(^|\s)-[a-zA-Z]*[rf]`) && match(rmArgs, String.raw`\$\(|${BT}[^${BT}]+${BT}|\$\{`)) {
       reject('BLOQUÉ (rm récursif/forcé avec substitution comme cible — non vérifiable). Explicite le chemin.');
     }
@@ -358,31 +358,33 @@ run((payload) => {
 
   // 2d. Deposit targets: last path of each copy or move, and each redirection target. An executable deposited
   // there loses the executable exemption of step 3 (no .exe dropped in a Startup folder).
-  // Paths a target text writes to, its expansions included; an expansion keeps step 3 closed.
+  // The default values of a target's expansions, also checked by step 3; any expansion keeps step 3 closed.
+  const ps = tool === 'powershell';
   let opaque = false;
-  const targetPaths = (text) => {
-    const target = expandTarget(text);
+  const expansions = (text) => {
+    const target = expandTarget(text, ps);
     opaque ||= target.opaque;
-    const values = segmentPaths(target.text).map((p) => p.value);
-    for (const value of values) if (!collected.includes(value)) collected.push(value);
-    return values;
+    for (const value of target.extras) if (!collected.includes(value)) collected.push(value);
+    return target.extras;
   };
   const deposits = [];
   for (const m of matchAll(cmd, String.raw`\b(cp|mv|copy|xcopy|robocopy|copy-item|move-item)\b(?<args>[^;&|\r\n]*)`, 'i')) {
     const found = segmentPaths(m.groups.args);
     if (found.length > 0) deposits.push(found.reduce((last, p) => (p.index > last.index ? p : last)).value);
     // Only the destination, the last word, is written: an expansion in a source leaves it known.
-    deposits.push(...targetPaths(m.groups.args.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+\s*$/)?.[0] ?? ''));
+    deposits.push(...expansions(m.groups.args.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+\s*$/)?.[0] ?? ''));
   }
   for (const m of matchAll(cmd, String.raw`(?<![0-9&])>{1,2}\s*(?:"([^"]+)"|'([^']+)'|([^\s;&|<>]+))`)) {
-    deposits.push(m[1] ?? m[2] ?? m[3], ...targetPaths(m[1] ?? m[2] ?? m[3]));
+    const target = m[1] ?? m[2] ?? m[3];
+    deposits.push(target, ...expansions(target));
   }
 
   // 2e. A path outside the zones is a threat only as a write target, never as a read source.
   const writeTargets = deposits.map(normalizePath);
   for (const rx of [IN_PLACE_RX, FIND_ACTING_RX]) {
     for (const m of matchAll(cmd, rx, 'i')) {
-      for (const value of targetPaths(m.groups.args)) writeTargets.push(normalizePath(value));
+      for (const { value } of segmentPaths(m.groups.args)) writeTargets.push(normalizePath(value));
+      for (const value of expansions(m.groups.args)) writeTargets.push(normalizePath(value));
     }
   }
 
