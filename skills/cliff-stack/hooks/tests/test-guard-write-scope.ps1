@@ -37,13 +37,17 @@ Assert-Scope 'find that only reads, next to an in-zone target: allowed' 0 "find 
 Assert-Scope 'copy from outside into the zone: allowed' 0 "cp D:/other/x `"$zone/x`""
 Assert-Scope 'arrow function and object operator are no redirection: allowed' 0 'node -e "const f = (a) => a" ; php -r "echo $o->name;"'
 
-# A variable target: bound once to a literal path it stands for that path, computed it keeps the scan closed.
+# An expansion in a target is never trusted: the shell can rebind it in ways no reading sees, so the scan stays closed,
+# and home and environment values are checked as the paths they default to.
 Assert-Scope 'computed variable target next to an in-zone target: blocked' 2 "`$f = Join-Path 'D:\evil' 'x'; Remove-Item `$f, `"$inZone`""
 Assert-Scope 'redirection to a computed variable: blocked' 2 "`$f = Join-Path 'D:\evil' 'x'; 'data' > `$f"
 Assert-Scope 'variable bound outside the zones: blocked' 2 "`$f = 'D:\evil\x'; Remove-Item `$f -Recurse"
-Assert-Scope 'binding inside a skipped block: blocked' 2 "if (`$false) { `$f = '$inZone' }; Get-Content D:\other\a; Remove-Item `"`$f\y`""
-Assert-Scope 'variable bound in the zone, outside path only read: allowed' 0 "Get-Content D:\other\a; `$f = '$inZone'; Remove-Item `$f -Force"
+Assert-Scope 'variable rebound by a quoted -OutVariable: blocked' 2 "`$x = '$inZone'; Write-Output 'D:\evil' -OutVariable 'x' | Out-Null; Remove-Item `$x -Recurse"
 Assert-Scope 'outside path after a space, split when the variable is used bare: blocked' 2 "f='$zone/x D:/evil'; rm -rf `$f"
+Assert-Scope 'home through a tilde: blocked' 2 'Remove-Item -Recurse -Force ~\Documents\victim'
+Assert-Scope 'home through an environment variable: blocked' 2 'Remove-Item -Recurse -Force "$env:USERPROFILE\Documents"'
+Assert-Scope 'variable source of a copy into the zone: allowed' 0 "Get-ChildItem D:\other\*.zip | ForEach-Object { Copy-Item `$_.FullName `"$inZone`" }"
+Assert-Scope 'switch value is no variable: allowed' 0 "Get-Content D:\other\a; Remove-Item `"$inZone`" -Confirm:`$false"
 
 # MySQL: the project's database and the one an authorized extra root declares, nothing else.
 $fakeHome = Join-Path $env:TEMP 'claude-scope-test-home'
