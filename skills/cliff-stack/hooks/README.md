@@ -4,7 +4,7 @@ Le poste tourne en autonomie maximale. Ce fichier décrit le montage ; les deux 
 
 ## Montage
 - `permissions.defaultMode: "auto"` dans `~/.claude/settings.json`.
-- Barrière par les hooks `PreToolUse` câblés dans `hooks.json` de ce dossier : guard-write-scope, guard-git-destructive, guard-root-hygiene sur le shell ; guard-cause-before-code sur toute écriture de code, avec son rappel à la saisie et son contrôle à la fin du tour ; guard-budget-agents sur Agent et Workflow (plafonds, imbrication : un sous-agent ne lance qu'un lecteur) ; guard-agent-context après chaque outil d'un sous-agent (plafond de contexte, passation) et guard-agent-resume sur SendMessage, tous deux par `scripts/agent-usage.mjs`, qui lit aussi les tokens que log-agents journalise.
+- Barrière par les hooks `PreToolUse` câblés dans `hooks.json` de ce dossier : guard-write-scope, guard-git-destructive, guard-headless-claude, guard-root-hygiene sur le shell ; guard-cause-before-code sur toute écriture de code, avec son rappel à la saisie et son contrôle à la fin du tour ; guard-budget-agents sur Agent et Workflow (plafonds, imbrication : un sous-agent ne lance qu'un lecteur) ; guard-agent-context après chaque outil d'un sous-agent (plafond de contexte, passation) et guard-agent-resume sur SendMessage, tous deux par `scripts/agent-usage.mjs`, qui lit aussi les tokens que log-agents journalise.
 - `permissions.deny` en filet.
 
 ## Ce qui protège vraiment
@@ -13,6 +13,7 @@ Les hooks et les `deny` s'appliquent dans tous les modes, bypass compris. Les `a
 ## Ce qui interrompt encore, et c'est voulu
 - Les règles `ask` : `Workflow`, édition des scripts de hooks, de `settings*.json` et de `write-scope-extra-roots.txt`.
 - Les git destructifs, `AskUserQuestion`, `rm` visant un chemin critique.
+- Le lancement d'une session Claude sans fenêtre (`claude -p`, `--print`) par guard-headless-claude : agent autonome hors du budget d'agents. Non vu : un script ou une variable qui lance claude, `npx @anthropic-ai/claude-code`, l'Agent SDK.
 Détail : `settings.json` (`permissions`) et `hooks.json`.
 
 ## Extension VS Code
