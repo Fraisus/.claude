@@ -252,6 +252,106 @@ function segmentPaths(segment) {
   return found;
 }
 
+// State of each character (code, single-quoted, double-quoted, comment) and its brace/parenthesis depth. Null when the
+// command holds what this scan does not model (heredoc, here-string, block comment, ANSI-C quote).
+const CODE = 0;
+const SINGLE = 1;
+const DOUBLE = 2;
+const COMMENT = 3;
+function shellStates(cmd, ps) {
+  if (ps ? /@['"]|<#/.test(cmd) : /<<|\$'/.test(cmd)) return null;
+  const esc = ps ? BT : '\\';
+  const state = new Uint8Array(cmd.length);
+  const depth = new Uint16Array(cmd.length);
+  let s = CODE;
+  let d = 0;
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i];
+    if (s === COMMENT && c === '\n') s = CODE;
+    state[i] = s;
+    depth[i] = d;
+    if (s === COMMENT) continue;
+    if (s === SINGLE) {
+      if (c === "'") s = CODE;
+    } else if (c === esc) {
+      if (i + 1 < cmd.length) { state[i + 1] = s; depth[i + 1] = d; }
+      i++;
+    } else if (s === DOUBLE) {
+      if (c === '"') s = CODE;
+    } else if (c === "'") s = SINGLE;
+    else if (c === '"') s = DOUBLE;
+    else if (c === '#' && (i === 0 || /[\s;]/.test(cmd[i - 1]))) { s = COMMENT; state[i] = COMMENT; }
+    else if (c === '(' || c === '{') d++;
+    else if ((c === ')' || c === '}') && d > 0) d--;
+  }
+  return { state, depth };
+}
+
+// Commands that bind a variable by a name given as data: no binding is trusted beside them.
+const DYNAMIC_BIND_RX = String.raw`\b(iex|Invoke-Expression|Set-Variable|New-Variable|sv|nv|PSVariable|eval|source)\b|(^|[;&|\n]\s*)\.\s`;
+
+// Variables bound once, as a whole top-level statement outside quotes, to a literal absolute path, and never written
+// otherwise: each stands for that path. Names are case-insensitive in PowerShell.
+function literalBindings(cmd, ps, states) {
+  const bindings = new Map();
+  if (!states || match(cmd, DYNAMIC_BIND_RX)) return bindings;
+  const key = (name) => (ps ? name.toLowerCase() : name);
+  const live = (i) => states.state[i] === CODE || states.state[i] === DOUBLE;
+  const rx = ps
+    ? String.raw`(?:^|[;\n])[ \t]*\$([A-Za-z_]\w*)[ \t]*=[ \t]*(?:'([^']*)'|"([^"$${BT}]*)")[ \t]*(?=[;\r\n]|$)`
+    : String.raw`(?:^|[;\n])[ \t]*([A-Za-z_]\w*)=(?:'([^']*)'|"([^"$${BT}\\]*)"|([^\s;&|()<>$${BT}'"\\]+))[ \t]*(?=[;\r\n]|$)`;
+  const seen = new Map();
+  for (const m of matchAll(cmd, rx)) {
+    const at = m.index + m[0].indexOf(ps ? '$' : m[1]);
+    const name = key(m[1]);
+    const value = m[2] ?? m[3] ?? m[4];
+    const ok = states.state[at] === CODE && states.depth[at] === 0 && match(value, ABSOLUTE_RX) && !/[\s*?[\]%~]/.test(value);
+    seen.set(name, seen.has(name) ? null : ok ? { value, at, end: m.index + m[0].length } : null);
+  }
+  for (const [name, bound] of seen) {
+    if (!bound) continue;
+    const flags = ps ? 'i' : '';
+    // Any other write: assignment or increment, foreach, multiple assignment, scope prefix, bare name (read, for,
+    // export, let, unset, -OutVariable...), or a ${name...} form with an operator.
+    const writes = [
+      ...matchAll(cmd, String.raw`\$\{?${name}\}?[ \t]*(?:[-+*/%]|\?\?)?=(?!=)|\$\{?${name}\}?[ \t]*(?:\+\+|--)`, flags),
+      ...matchAll(cmd, String.raw`\bforeach\s*\(\s*\$${name}\b|\$\w+(?:\s*,\s*\$\w+)*\s*,\s*\$${name}\b|\$${name}\s*,\s*\$\w+[^;\n=]*=(?!=)`, flags),
+      ...matchAll(cmd, String.raw`\$\w+:${name}\b|\$\{${name}[^}\w]`, flags),
+      ...matchAll(cmd, String.raw`(?<![\w$-])(?<!\$\{)${name}(?!\w)`, flags),
+    ].filter((w) => live(w.index) && !(w.index >= bound.at && w.index < bound.end));
+    if (writes.length === 0) bindings.set(name, bound);
+  }
+  return bindings;
+}
+
+// A write target with its variables replaced by their bound paths. Opaque when it holds any other expansion
+// (unbound or special variable, property access, substitution, %VAR%): its real path is then unknowable.
+function expandTarget(text, offset, ps, states, bindings) {
+  const flags = ps ? 'i' : '';
+  const refRx = ps
+    ? String.raw`\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)(?![\w:])|\$[\w{(?]|%\w+%`
+    : String.raw`\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)(?!\w)|\$[\w{(@*#?$!-]|${BT}|%\w+%`;
+  let out = '';
+  let last = 0;
+  let opaque = false;
+  for (const m of matchAll(text, refRx, flags)) {
+    const at = offset + m.index;
+    const st = states ? states.state[at] : CODE;
+    if (st === SINGLE || st === COMMENT) continue;
+    const name = m[1] ?? m[2];
+    if (ps && name && /^(true|false|null)$/i.test(name)) continue;
+    const bound = name && bindings.get(ps ? name.toLowerCase() : name);
+    const next = text[m.index + m[0].length] ?? '';
+    if (!bound || at < bound.end || (m[2] && (ps ? /[.[(]/ : /\[/).test(next))) {
+      opaque = true;
+      continue;
+    }
+    out += text.slice(last, m.index) + (st === DOUBLE ? bound.value : `'${bound.value}'`);
+    last = m.index + m[0].length;
+  }
+  return { text: out + text.slice(last), opaque };
+}
+
 run((payload) => {
   const tool = String(payload?.tool_name ?? '').toLowerCase();
   if (tool !== 'bash' && tool !== 'powershell') return;
@@ -306,6 +406,8 @@ run((payload) => {
   let cmdNoQuoted = cmd;
   for (const m of matchAll(cmd, QUOTED_PATH_RX)) {
     collected.push(m[1]);
+    // Unquoted on use, a value word-splits: an absolute path after a space is a path of its own.
+    for (const piece of m[1].split(/\s+/).slice(1)) if (match(piece, ABSOLUTE_RX)) collected.push(piece);
     cmdNoQuoted = cmdNoQuoted.replaceAll(m[0], ' ');
   }
   for (const m of matchAll(cmdNoQuoted, PATH_RX)) collected.push(m[0]);
@@ -317,6 +419,11 @@ run((payload) => {
     if (PROTECTED_SYSTEM_PATHS.some((sys) => np.startsWith(sys))) reject(`BLOQUÉ (écriture/suppression sur chemin système protégé : '${pv}')`);
   }
 
+  // Variables bound once to a literal absolute path stand for it in every target read below.
+  const ps = tool === 'powershell';
+  const states = shellStates(cmd, ps);
+  const bindings = literalBindings(cmd, ps, states);
+
   // 2c. cd to an absolute path outside the zones before a destructive command; a relative cd stays in the checked cwd.
   const cd = match(cmd, String.raw`\b(cd|Set-Location|chdir|pushd)\s+(?:"([^"]+)"|'([^']+)'|([^\s"'&|;]+))`);
   if (cd) {
@@ -327,7 +434,7 @@ run((payload) => {
   }
   // Recursive or forced rm whose target is an unresolved substitution, looked for in that rm's own arguments only.
   for (const m of matchAll(cmd, String.raw`\brm\b(?<args>[^;&|\r\n]*)`)) {
-    const rmArgs = m.groups.args;
+    const rmArgs = expandTarget(m.groups.args, m.index + m[0].lastIndexOf(m.groups.args), ps, states, bindings).text;
     if (match(rmArgs, String.raw`(^|\s)-[a-zA-Z]*[rf]`) && match(rmArgs, String.raw`\$\(|${BT}[^${BT}]+${BT}|\$\{`)) {
       reject('BLOQUÉ (rm récursif/forcé avec substitution comme cible — non vérifiable). Explicite le chemin.');
     }
@@ -335,22 +442,33 @@ run((payload) => {
 
   // 2d. Deposit targets: last path of each copy or move, and each redirection target. An executable deposited
   // there loses the executable exemption of step 3 (no .exe dropped in a Startup folder).
+  // Every target is read with its bound variables replaced; an opaque one keeps step 3 closed.
+  let opaque = false;
+  const expand = (m, text) => {
+    const target = expandTarget(text, m.index + m[0].lastIndexOf(text), ps, states, bindings);
+    opaque ||= target.opaque;
+    for (const { value } of segmentPaths(target.text)) if (!collected.includes(value)) collected.push(value);
+    return target.text;
+  };
   const deposits = [];
   for (const m of matchAll(cmd, String.raw`\b(cp|mv|copy|xcopy|robocopy|copy-item|move-item)\b(?<args>[^;&|\r\n]*)`, 'i')) {
-    const found = segmentPaths(m.groups.args);
+    const found = segmentPaths(expand(m, m.groups.args));
     if (found.length > 0) deposits.push(found.reduce((last, p) => (p.index > last.index ? p : last)).value);
   }
-  for (const m of matchAll(cmd, String.raw`(?<![0-9&])>{1,2}\s*(?:"([^"]+)"|'([^']+)'|([^\s;&|<>]+))`)) deposits.push(m[1] || m[2] || m[3]);
+  for (const m of matchAll(cmd, String.raw`(?<![0-9&])>{1,2}\s*(?:"([^"]+)"|'([^']+)'|([^\s;&|<>]+))`)) {
+    deposits.push(m[2] ?? expand(m, m[1] ?? m[3]));
+  }
 
   // 2e. A path outside the zones is a threat only as a write target, never as a read source.
   const writeTargets = deposits.map(normalizePath);
   for (const rx of [IN_PLACE_RX, FIND_ACTING_RX]) {
     for (const m of matchAll(cmd, rx, 'i')) {
-      for (const { value } of segmentPaths(m.groups.args)) writeTargets.push(normalizePath(value));
+      for (const { value } of segmentPaths(expand(m, m.groups.args))) writeTargets.push(normalizePath(value));
     }
   }
 
-  // 3. Every absolute path found. Without any identifiable target, any path outside the zones blocks (fail closed).
+  // 3. Every absolute path found. Without any identifiable target, or with an opaque one, any path outside the zones
+  // blocks (fail closed).
   for (const p of collected) {
     if (match(p, String.raw`\.(exe|bat|cmd|sh|ps1|py|pl|rb|jar|phar)${END}`)) {
       const pNorm = normalizePath(p);
@@ -361,7 +479,7 @@ run((payload) => {
     if (match(p, String.raw`^[a-z]:/+(localhost|[a-z0-9.-]+\.[a-z]{2,})(:\d+)?(/|${END})`)) continue;
     if (match(p, '^[a-z]:///')) continue;
     if (!isPathInZone(p, roots)) {
-      if (writeTargets.length > 0 && !writeTargets.includes(normalizePath(p))) continue;
+      if (writeTargets.length > 0 && !opaque && !writeTargets.includes(normalizePath(p))) continue;
       reject(`BLOQUÉ (écriture/destruction hors projet : '${p}'). Zones autorisées : ${roots.join(', ')}`);
     }
   }

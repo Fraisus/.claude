@@ -44,6 +44,7 @@
 
 import { readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
+import { readPayload } from './lib/hook.mjs';
 
 const EXCLUDE = /[\\/](node_modules|vendor|dist|build|wp-admin|wp-includes|\.git)[\\/]|\.min\.(css|scss)$/i;
 const MAX_REPORTED_BLOCKS = 5;
@@ -418,13 +419,8 @@ function editedRegions(toolInput, src) {
   return regions.length ? regions : null;
 }
 
-async function runHook(fix) {
-  const chunks = [];
-  for await (const c of process.stdin) chunks.push(c);
-  const raw = Buffer.concat(chunks).toString('utf8');
-  if (!raw.trim()) return 0;
-  let data;
-  try { data = JSON.parse(raw); } catch { return 0; }
+function runHook(fix) {
+  const data = readPayload();
   const file = data && data.tool_input && data.tool_input.file_path;
   if (!file || !/\.(css|scss)$/i.test(file) || EXCLUDE.test(file)) return 0;
   let src;
@@ -508,7 +504,7 @@ function runFiles(mode, paths) {
 }
 
 const [, , flag, ...rest] = process.argv;
-if (flag === '--hook') process.exit(await runHook(rest.includes('--fix')));
+if (flag === '--hook') process.exit(runHook(rest.includes('--fix')));
 else if (flag === '--check' || flag === '--write' || flag === '--audit') process.exit(runFiles(flag.slice(2), rest));
 else {
   console.log('usage: css-order.mjs --hook [--fix] | --check <paths> | --write <paths> | --audit <paths>');
