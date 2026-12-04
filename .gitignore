@@ -1,8 +1,8 @@
 # ~/.claude — versioning DENY-BY-DEFAULT
 # Tout est ignoré ; seules les zones explicitement whitelistées plus bas sont suivies.
 # Rationale : ce dossier contient secrets, credentials, transcripts et mémoires.
-# On ne versionne QUE la config réutilisable (skills/agents/hooks/commands/scripts/
-# workflows/CLAUDE.md/settings/phpcs ruleset + sounds & plugins dont dépendent les hooks).
+# On ne versionne QUE la config réutilisable (rules, skills, scripts, workflows, CLAUDE.md,
+# settings et l'index des plugins) ; agents, hooks, sons et ruleset phpcs vivent dans le plugin sous skills/.
 
 # 1) Tout ignorer
 /*
@@ -19,15 +19,6 @@
 !/skills/
 !/skills/**
 
-!/agents/
-!/agents/**
-
-!/hooks/
-!/hooks/**
-
-!/commands/
-!/commands/**
-
 !/settings.json
 
 !/scripts/
@@ -35,16 +26,6 @@
 
 !/workflows/
 !/workflows/**
-
-!/phpcs-wp-native.xml
-
-# Notes de reprise des chantiers en cours
-!/suivi/
-!/suivi/**
-
-# Assets dont dépendent des hooks versionnés (sans eux le setup est cassé au clone)
-!/sounds/
-!/sounds/**
 
 # État des plugins Claude Code (reproductibilité du setup ; pas de secret)
 !/plugins/
@@ -96,7 +77,6 @@
 /plans/
 /session-env/
 /.credentials.json
-/.tmp_pass
 /.turn-timing
 /.last-cleanup
 /mcp-needs-auth-cache.json

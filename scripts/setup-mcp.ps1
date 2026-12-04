@@ -24,9 +24,19 @@
 $ErrorActionPreference = 'Stop'
 
 # --- Source de verite unique des serveurs MCP ---
+# Playwright : cmd /c lance npx sous Windows et y developpe %USERPROFILE% ; le fichier de session
+# est ecrit par scripts/wp-playwright-storage-state.php.
 $servers = [ordered]@{
-    playwright = [ordered]@{ type = 'stdio'; command = 'npx'; args = @('-y', '@playwright/mcp@latest', '--headless') }
+    playwright = [ordered]@{ type = 'stdio'; command = 'cmd'; args = @('/c', 'npx', '-y', '@playwright/mcp@latest', '--headless', '--isolated', '--storage-state', '%USERPROFILE%\.claude\playwright-storage-state.json') }
     context7   = [ordered]@{ type = 'stdio'; command = 'npx'; args = @('-y', '@upstash/context7-mcp@latest') }
+}
+
+# Playwright refuse tout appel si son fichier de session manque : un etat vide le precede
+# jusqu'au premier passage de wp-playwright-storage-state.php.
+$storageState = Join-Path $HOME '.claude\playwright-storage-state.json'
+if (-not (Test-Path -LiteralPath $storageState)) {
+    [System.IO.File]::WriteAllText($storageState, '{"cookies":[],"origins":[]}', (New-Object System.Text.UTF8Encoding($false)))
+    Write-Host "Etat de session Playwright vide cree : $storageState"
 }
 
 $claude = Get-Command claude -ErrorAction SilentlyContinue

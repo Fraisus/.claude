@@ -12,7 +12,7 @@ données sensibles (credentials, transcripts de sessions, mémoires par projet).
 
 1. **Tout est ignoré par défaut** (`/*` puis `/**`).
 2. **Seules les zones approuvées sont whitelistées** : `CLAUDE.md`, `settings.json`,
-   `rules/`, `skills/`, `agents/`, `hooks/`, `scripts/`, `workflows/`, `plugins/` (index).
+   `rules/`, `skills/`, `scripts/`, `workflows/`, `plugins/` (index).
 3. **Les patterns de secrets sont re-bloqués globalement** (`**/*secret*`, `**/*password*`,
    `**/*token*`, clés SSH).
 4. **Les zones sensibles sont re-exclues nommément** en défense en profondeur
@@ -38,6 +38,7 @@ complet développé directement dans le dépôt (pas de dépôt séparé, pas de
 │   ├── architecture-extension.md  # Points d'extension : nommage, moment de lecture, dépréciation
 │   ├── code-style.md              # 2 occurrences, commentaires, destroy, build des assets
 │   ├── css-scss.md                # Invariants CSS (baseline du projet, zéro déclaration morte)
+│   ├── processus-enfants.md
 │   ├── wordpress-php.md
 │   └── astro.md
 ├── workflows/                 # Scripts d'orchestration multi-agents réutilisables
@@ -49,13 +50,13 @@ complet développé directement dans le dépôt (pas de dépôt séparé, pas de
 ├── plugins/                   # Index des plugins installés (catalogue, pas de code)
 └── skills/
     ├── developing-godot-games/  # Skill autonome hors plugin
+    ├── handbook/                # Skill autonome hors plugin
     └── cliff-stack/             # Plugin principal : toute nouvelle brique se crée ici
         ├── .claude-plugin/plugin.json
         ├── skills/              # Skills métier (WordPress natif, licensing, SEO,
         │                        #   pricing, design, authoring de skills/agents, etc.)
-        ├── agents/              # Agents spécialisés (flotte d'audit multi-zones,
-        │                        #   critique de cadrage, testeur de régression,
-        │                        #   analystes marché, etc.)
+        ├── agents/              # Agents spécialisés (critiques de cadrage et de résultat,
+        │                        #   ouvrier de zone, analystes marché, etc.)
         ├── hooks/
         │   ├── hooks.json       # Câblage des hooks (source de vérité)
         │   └── scripts/         # Scripts des hooks (guards, PHPCS, sons, timer)

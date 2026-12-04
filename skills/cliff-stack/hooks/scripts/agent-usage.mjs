@@ -1,5 +1,5 @@
 // agent-usage.mjs - reads a subagent's context size and token use from its transcript.
-// One reader for three consumers: guard-agent-context.mjs (live cap), guard-agent-resume.ps1 and log-agents.ps1
+// One reader for three consumers: guard-agent-context.mjs (live cap), guard-agent-resume.mjs and log-agents.mjs
 // (through the CLI below). Context of a turn = input + cache_creation + cache_read tokens of its `message.usage`;
 // one API message spans several transcript lines, so totals are deduplicated by `message.id`.
 import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs';

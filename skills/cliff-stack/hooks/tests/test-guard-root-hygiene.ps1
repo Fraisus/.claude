@@ -2,12 +2,9 @@
 # Run: powershell -NoProfile -ExecutionPolicy Bypass -File hooks\tests\test-guard-root-hygiene.ps1
 # Each case feeds the hook a shell tool payload on stdin, against a throwaway project folder, and checks the exit
 # code: 2 blocks, 0 allows. Nothing runs the commands themselves; blocking cases come first and calibrate the probe.
-# While the PowerShell hook it replaces still sits beside it, the case also requires the same exit code, stdout and
-# stderr from both.
 
 $scripts = Join-Path (Split-Path $PSScriptRoot) 'scripts'
 $hook = Join-Path $scripts 'guard-root-hygiene.mjs'
-$legacy = Join-Path $scripts 'guard-root-hygiene.ps1'
 $project = Join-Path $env:TEMP 'claude-root-test-project'
 New-Item -ItemType Directory -Force -Path $project | Out-Null
 $env:CLAUDE_PROJECT_DIR = $project
@@ -32,10 +29,6 @@ function Assert-Root([string]$label, [int]$expected, [string]$tool, [string]$com
     $payload = @{ tool_name = $tool; cwd = $project; tool_input = @{ command = $command } } | ConvertTo-Json -Compress
     $r = Invoke-Hook 'node' @($hook) $payload
     $why = if ($r.code -ne $expected) { "exit $($r.code), expected $expected" }
-    if (-not $why -and (Test-Path -LiteralPath $legacy)) {
-        $l = Invoke-Hook 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $legacy) $payload
-        if ($l.code -ne $r.code -or $l.out -ne $r.out -or $l.err -ne $r.err) { $why = "differs from the .ps1: [$($l.code) $($l.out) $($l.err)] vs [$($r.code) $($r.out) $($r.err)]" }
-    }
     if (-not $why) { Write-Host "  OK   $label" } else { $script:ko++; Write-Host "  KO   $label ($why)" }
 }
 

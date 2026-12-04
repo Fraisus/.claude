@@ -1,13 +1,12 @@
 # test-small-hooks.ps1 - behaviour tests for turn-timer, play-sound, prune-session-temp, phpcs-wp-native, css-order,
 # guard-console-window and guard-rules-style.
 # Run: powershell -NoProfile -ExecutionPolicy Bypass -File hooks\tests\test-small-hooks.ps1 [-Measure]
-# Each case arranges a fresh fixture, runs the .ps1 and then the .mjs on the same payload, and requires the same exit
-# code, stdout, stderr and observed side effect (file written, folders left, sound process started). While the .ps1 sits
-# beside the .mjs it is the oracle; once it is removed only the expected exit code of a case is checked.
-# css-order: the .ps1 is a relay, the node side is css-order.mjs called directly with "--hook --fix".
+# Each case arranges a fresh fixture, runs the hook on its payload and checks the expected exit code; the observed
+# side effect (file written, folders left, sound process started) is printed beside the case.
+# css-order is css-order.mjs called with "--hook --fix".
 # Payloads and fixtures live in hooks\tests\.payloads\small ({{SID}} and {{FILE}} are filled in per case); the scripts
 # run from a mirror of the plugin tree in a temp folder, with a fake home, a fake phpcs and a silent sound.
-# -Measure also times 10 calls of each side.
+# -Measure also times 10 calls of each hook.
 param([switch]$Measure)
 
 $ErrorActionPreference = 'Stop'
@@ -55,22 +54,21 @@ function Invoke-Proc([string]$exe, [string[]]$arguments, [string]$stdin) {
     return @{ code = $p.ExitCode; out = $out; err = ($err.Result -replace "`r`n", "`n"); ms = $clock.ElapsedMilliseconds }
 }
 
-# What each side runs. css-order: the .ps1 relays, the node side is the engine itself.
+# What each hook runs.
 $commands = @{
-    'turn-timer'         = @{ ps1 = @('turn-timer.ps1'); mjs = @('turn-timer.mjs') }
-    'play-sound'         = @{ ps1 = @('play-sound.ps1'); mjs = @('play-sound.mjs') }
-    'prune-session-temp' = @{ ps1 = @('prune-session-temp.ps1'); mjs = @('prune-session-temp.mjs') }
-    'phpcs-wp-native'    = @{ ps1 = @('phpcs-wp-native.ps1'); mjs = @('phpcs-wp-native.mjs') }
-    'css-order'          = @{ ps1 = @('css-order.ps1'); mjs = @('css-order.mjs', '--hook', '--fix') }
-    'guard-console-window' = @{ ps1 = @('guard-console-window.ps1'); mjs = @('guard-console-window.mjs') }
-    'guard-rules-style'  = @{ ps1 = @('guard-rules-style.ps1'); mjs = @('guard-rules-style.mjs') }
+    'turn-timer'         = @('turn-timer.mjs')
+    'play-sound'         = @('play-sound.mjs')
+    'prune-session-temp' = @('prune-session-temp.mjs')
+    'phpcs-wp-native'    = @('phpcs-wp-native.mjs')
+    'css-order'          = @('css-order.mjs', '--hook', '--fix')
+    'guard-console-window' = @('guard-console-window.mjs')
+    'guard-rules-style'  = @('guard-rules-style.mjs')
 }
 
-function Invoke-Impl([string]$impl, [string]$hook, [string[]]$extra, [string]$stdin) {
-    $cmd = $commands[$hook][$impl]
+function Invoke-Impl([string]$hook, [string[]]$extra, [string]$stdin) {
+    $cmd = $commands[$hook]
     $first = Join-Path $mirrorScripts $cmd[0]
     $rest = @($cmd | Select-Object -Skip 1) + $extra
-    if ($impl -eq 'ps1') { return Invoke-Proc 'powershell.exe' (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $first) + $rest) $stdin }
     return Invoke-Proc 'node' (@($first) + $rest) $stdin
 }
 
@@ -82,28 +80,15 @@ function Get-Payload([string]$name, [hashtable]$values = @{}) {
 }
 
 $script:n = 0; $script:ko = 0
-# $arrange runs before each side and returns @{ payload = ...; extra = ...; ctx = ... }; $observe sees that context
-# after the run and returns the side effect as a string; $code is the exit code both sides must give.
+# $arrange runs first and returns @{ payload = ...; extra = ...; ctx = ... }; $observe sees that context after the run
+# and returns the side effect as a string; $code is the expected exit code.
 function Test-Case([string]$label, [string]$hook, [int]$code, [scriptblock]$arrange, [scriptblock]$observe = { '' }) {
     $script:n++
-    $results = @{}
-    $legacyPresent = Test-Path -LiteralPath (Join-Path $mirrorScripts $commands[$hook]['ps1'][0])
-    $impls = if ($legacyPresent) { @('ps1', 'mjs') } else { @('mjs') }
-    foreach ($impl in $impls) {
-        $a = @(& $arrange)[-1]
-        $extra = if ($a.extra) { [string[]]$a.extra } else { [string[]]@() }
-        $r = Invoke-Impl $impl $hook $extra ([string]$a.payload)
-        $r.seen = [string](& $observe $a.ctx)
-        $results[$impl] = $r
-    }
-    $m = $results['mjs']
+    $a = @(& $arrange)[-1]
+    $extra = if ($a.extra) { [string[]]$a.extra } else { [string[]]@() }
+    $m = Invoke-Impl $hook $extra ([string]$a.payload)
+    $m.seen = [string](& $observe $a.ctx)
     $why = if ($m.code -ne $code) { "exit $($m.code), expected $code ($($m.err))" }
-    if (-not $why -and $legacyPresent) {
-        $l = $results['ps1']
-        foreach ($field in @('code', 'out', 'err', 'seen')) {
-            if ($l[$field] -ne $m[$field]) { $why = "$field differs: .ps1 [$($l[$field])] vs .mjs [$($m[$field])]"; break }
-        }
-    }
     $note = if ($m.seen) { " [$($m.seen)]" } else { '' }
     if (-not $why) { Write-Host "  OK   $hook : $label$note" } else { $script:ko++; Write-Host "  KO   $hook : $label ($why)" }
 }
@@ -312,7 +297,7 @@ Test-Case 'empty stdin' 'guard-rules-style' 0 { @{ payload = '' } }
 
 # ---------------------------------------------------------------------------------------------------- measure
 if ($Measure) {
-    Write-Host 'durations: mean of 10 calls, ms (.ps1 vs .mjs)'
+    Write-Host 'durations: mean of 10 calls, ms'
     $null = New-WpFile 'wp-content\plugins\x\ok.php' '<?php CLEAN'
     $null = New-CssFile 'm.css' 'css-ordered'
     $null = New-CwFile 'b.mjs' 'console-js-ok'
@@ -328,13 +313,9 @@ if ($Measure) {
         @('guard-rules-style', @(), (Get-Payload 'file.json' @{ FILE = (Join-Path $rsDir 'p\CLAUDE.md') }))
     )
     foreach ($s in $samples) {
-        $mean = @{}
-        foreach ($impl in @('ps1', 'mjs')) {
-            $total = 0
-            1..10 | ForEach-Object { $total += (Invoke-Impl $impl $s[0] ([string[]]$s[1]) $s[2]).ms }
-            $mean[$impl] = [math]::Round($total / 10)
-        }
-        Write-Host ("  {0,-22} {1,5} -> {2,4}" -f $s[0], $mean['ps1'], $mean['mjs'])
+        $total = 0
+        1..10 | ForEach-Object { $total += (Invoke-Impl $s[0] ([string[]]$s[1]) $s[2]).ms }
+        Write-Host ("  {0,-22} {1,5}" -f $s[0], [math]::Round($total / 10))
     }
 }
 

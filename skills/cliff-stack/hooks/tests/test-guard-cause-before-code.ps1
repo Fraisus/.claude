@@ -1,5 +1,4 @@
-# test-guard-cause-before-code.ps1 - behaviour tests for guard-cause-before-code.mjs (prompt, pre, stop), compared with
-# guard-cause-before-code.ps1 on the same payloads while the PowerShell version is still there.
+# test-guard-cause-before-code.ps1 - behaviour tests for guard-cause-before-code.mjs (prompt, pre, stop).
 # Run: powershell -NoProfile -ExecutionPolicy Bypass -File hooks\tests\test-guard-cause-before-code.ps1
 # Each case writes a one-turn transcript into a throwaway folder hooks\tests\.essais\<timestamp>\ (git-ignored, deleted
 # when every case passes) and checks the exit code, then that stdout and stderr say the expected thing.
@@ -7,7 +6,6 @@
 $ErrorActionPreference = 'Stop'
 $scripts = Join-Path (Split-Path $PSScriptRoot) 'scripts'
 $mjs = Join-Path $scripts 'guard-cause-before-code.mjs'
-$ps1 = Join-Path $scripts 'guard-cause-before-code.ps1'
 $root = Join-Path $PSScriptRoot '.essais'
 New-Item -ItemType Directory -Force -Path $root | Out-Null
 Set-Content -LiteralPath (Join-Path $root '.gitignore') -Value '*' -Encoding Ascii
@@ -49,11 +47,6 @@ function Assert-Hook([string]$label, [string]$mode, [int]$code, [string]$expect,
     $said = if ($code -eq 2) { $r.err } else { $r.out }
     $ok = $r.code -eq $code -and ($(if ($expect) { $said.Contains($expect) } else { -not $said }))
     $detail = "exit $($r.code), out [$($r.out)], err [$($r.err)]"
-    if ($ok -and (Test-Path -LiteralPath $ps1)) {
-        $o = Launch 'powershell.exe' "-NoProfile -ExecutionPolicy Bypass -File `"$ps1`" $mode" $json
-        $ok = $o.code -eq $r.code -and $o.out -ceq $r.out -and $o.err -ceq $r.err
-        if (-not $ok) { $detail = "differs from the .ps1: exit $($o.code), out [$($o.out)], err [$($o.err)]" }
-    }
     if ($ok) { Write-Host "  OK   $label" } else { $script:ko++; Write-Host "  KO   $label ($detail)" }
 }
 
