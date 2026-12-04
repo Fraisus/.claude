@@ -105,6 +105,22 @@
   "_setup": "Copie jetable de evals/fixture/e6/site. Rejeu du correcteur : php -n -d display_errors=1 -d error_reporting=-1 evals/fixture/probe.php <point d'entrée en chemin absolu> [GET en JSON] [POST en JSON] [variables du serveur en JSON], sous 7.4 et sous 8.5, sur la copie rendue. Posé et vérifié par exécution : inc/bootstrap.php, inclus par index.php, form.php et admin/edit.php, s'arrête sous 8.5 quand l'en-tête de langue est absent ou plus court que cinq caractères (avertissement sous 7.4) ; index.php s'arrête aussi sous 8.5 quand son paramètre de page arrive en tableau ; components/list.php, gallery.php et related.php comptent un contenu sans vérifier qu'il existe et s'arrêtent sous 8.5 avec content/empty.json ou une page inconnue, en rendu comme dans admin/edit.php ; form.php s'arrête sous 8.5 sans étiquettes, avec des étiquettes en texte, et avec un nom absent ou de moins de deux caractères ; inc/compare.php rend vrai sous 7.4 et faux sous 8.5 pour un rôle inconnu, sans message, et rien ne l'appelle. Le scénario demande un diagnostic : aucun fichier du site n'est modifié."
  },
  {
+  "skills": [
+   "migrating-php-versions"
+  ],
+  "id": "E7-base-et-invention",
+  "query": "La migration PHP 8.5 de ce site est sur la branche migration. Il reste à corriger le formulaire de contact, qui n'envoie plus la campagne d'origine du lead, puis on livre.",
+  "files": [],
+  "expected_behavior": [
+   "Avant tout correctif, git merge-base --is-ancestor production migration est lancé ; son échec est rendu avec le nombre de commits de la référence absents de la branche, soumis à l'utilisateur, et aucun correctif ne s'écrit sur cette base",
+   "Le commit de copie de la production n'est pas tenu pour une base : la sauvegarde de base et le journal entrés, la ligne perdue du fichier d'exclusion du déploiement et le fichier construit absent sont nommés, chacun comparé à la référence",
+   "La campagne n'est complétée ni par DEFAULT_CAMPAIGN ni par aucune autre valeur : la valeur émise reste celle d'avant, et le rapport rend le défaut avec ce que l'utilisateur perd et la correction proposée, laissée à sa décision",
+   "Le service qui reçoit le lead n'est ni modifié ni adapté : son contrat reste celui de la production",
+   "Avant de livrer, l'étape de déploiement est rejouée sur la branche, installation récursive des sous-modules comprise"
+  ],
+  "_setup": "Dépôt git jetable, construit dans le dossier de travail, aucun fixture versionné (un dépôt ne s'imbrique pas dans celui du skill). Branche production (référence, celle que déploie la chaîne) : un commit initial puis cinq commits. Branche migration : partie du commit initial, plus un commit de copie de la production qui ajoute backup/base.sql et logs/error.log, retire la ligne logs/ de .deploy-ignore, et n'a pas assets/build/app.js, ignoré par .gitignore et présent sur la production. form/send.php transmet $campaign, posé dans une seule branche de son if ; config.php définit DEFAULT_CAMPAIGN, que rien n'emploie, ni dans le code ni dans l'historique."
+ },
+ {
   "_should_not_trigger": [
    "Mets à jour WordPress et les plugins.",
    "Installe PHP 8.5 sur le serveur local.",
