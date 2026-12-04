@@ -1,6 +1,6 @@
 ---
 name: mki-stack
-description: Rassemble ce qui ne se lit pas dans un dépôt de l'agence MKI pour ses sites clients WordPress et ses outils partagés : liens entre les outils (outils-lp, mki_libs, mki_securisation, modulezero, module_slider, module_map, module_tabs, module_simulateurs, module_grilledeprix_1, workflowzero) et décisions de l'utilisateur sur les migrations, avec l'endroit où se lit le reste. À charger dès qu'un travail touche un site client de l'agence MKI ou l'un de ces outils : migrer un site en PHP, monter ou remplacer un sous-module, choisir une branche, préparer un déploiement, retrouver un dépôt. Ne remplace ni migrating-php-versions (méthode de migration) ni finding-bitbucket-repos (recherche de dépôts) : il leur fournit les conventions de l'organisation.
+description: Rassemble ce qui ne se lit pas dans un dépôt de l'agence MKI pour ses sites clients WordPress et ses outils partagés : liens entre les outils (outils-lp, mki_libs, mki_securisation, modulezero, module_slider, module_map, module_tabs, module_simulateurs, module_grilledeprix_1, workflowzero) et décisions de l'utilisateur sur les migrations, avec l'endroit où se lit le reste. À charger dès qu'un travail touche un site client de l'agence MKI ou l'un de ces outils : migrer un site en PHP, monter ou remplacer un sous-module, choisir une branche, préparer un déploiement ou une bascule de serveur, lire une copie de la production, retrouver un dépôt. Ne remplace ni migrating-php-versions (méthode de migration) ni finding-bitbucket-repos (recherche de dépôts) : il leur fournit les conventions de l'organisation.
 ---
 
 # Conventions de l'agence MKI
@@ -15,6 +15,8 @@ description: Rassemble ce qui ne se lit pas dans un dépôt de l'agence MKI pour
 
 ## Décisions de l'utilisateur
 
+- Branches d'une migration PHP : la référence garde la version de PHP du serveur actuel et reçoit ses correctifs urgents ; la branche de migration part d'elle en mode rétrocompatible, plancher à la version du serveur actuel, reçoit par fusion chaque évolution de la référence, et s'y fusionne en fin de chantier.
+- Bascule sur le nouveau serveur : copie locale rafraîchie depuis la production juste avant, clone complet du site installé sur le nouveau serveur, puis `git ftp catchup`. Le code tiers (plugins, mu-plugins tiers) passe par ce clone et reste hors du dépôt ; les plugins maison restent versionnés.
 - Une migration PHP met les outils partagés à jour sur leur dernière version compatible, et non sur la version figée en production.
 - Rien n'est imposé aux clients ni à leurs utilisateurs : ni rotation de mots de passe, ni changement des clés de salage.
 - Données de suivi, leads, e-mails et envois au CRM ne sont jamais modifiés par une migration.
@@ -27,3 +29,4 @@ description: Rassemble ce qui ne se lit pas dans un dépôt de l'agence MKI pour
 - Dépôts : le skill `finding-bitbucket-repos` (un nom de dépôt diffère souvent de celui du site).
 - Branche de référence d'un dépôt : `git remote show origin` (branche par défaut), confirmée par la branche que vise le déploiement ; branches d'un chantier : celles que l'utilisateur nomme.
 - Déploiement : `bitbucket-pipelines.yml` et `.git-ftp-ignore` du dépôt.
+- Copie de la production : archive Duplicator Pro ; le dump SQL et les copies d'origine de `wp-config.php` et `.htaccess` sont sous `dup-installer/dup_descriptors_*/` (`db_dumps/`, `orig_files/`), pas à la racine.
