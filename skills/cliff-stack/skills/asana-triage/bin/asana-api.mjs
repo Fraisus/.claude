@@ -2,7 +2,7 @@
 // Module API Asana réutilisable — global, scalable, portable, sans gid/nom/chemin en dur.
 // Identité + workspaces découverts via /users/me ; pagination automatique ; Premium détecté
 // dynamiquement (402 sur /search) ; retry sur 429/5xx. Le token est lu depuis le Windows
-// Credential Manager via asana-cred.ps1 (situé à côté de ce module) — jamais passé en argv.
+// Credential Manager via scripts/credential-store du plugin — jamais passé en argv.
 // TOUTE erreur HTTP remonte en exit code != 0 (jamais de succès silencieux).
 //
 // Usage : node asana-api.mjs <cmd>
@@ -16,28 +16,16 @@
 //                                 (download_url est une URL signée : le token n'y est jamais envoyé)
 //   comment <gid> <texte...>   -> poste un commentaire (le texte n'est pas un secret)
 
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { readSecret } from '../../../scripts/credential-store.mjs';
 
 const BASE = 'https://app.asana.com/api/1.0';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function readToken() {
   if (process.env.ASANA_PAT && process.env.ASANA_PAT.trim()) return process.env.ASANA_PAT.trim();
-  // helper à côté de ce module -> chemin portable (fileURLToPath gère espaces/accents/encodage)
-  const ps1 = path.join(path.dirname(fileURLToPath(import.meta.url)), 'asana-cred.ps1');
-  let out;
-  try {
-    out = execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Action', 'read'], { encoding: 'utf8' });
-  } catch (e) {
-    const detail = (e.stderr || e.message || '').toString().trim();
-    throw new Error('Lecture du token impossible (Credential Manager vide ou helper en erreur). ' + detail);
-  }
-  const tok = out.trim();
-  if (!tok) throw new Error('Token Asana introuvable : le Credential Manager ne contient pas "ASANA_PAT". Lancer le setup (store du PAT).');
-  return tok;
+  return readSecret('ASANA_PAT');
 }
 
 const TOKEN = readToken();

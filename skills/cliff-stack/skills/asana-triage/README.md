@@ -1,7 +1,7 @@
 # asana-triage — setup sur un nouveau poste
 
 Pipeline de triage des tickets Asana, **versionné dans le repo** : après un `git pull`, tout est là
-(skill, module `bin/asana-api.mjs`, helper `bin/asana-cred.ps1`, agent `asana-ticket-analyzer`).
+(skill, module `bin/asana-api.mjs`, helper partagé du plugin `scripts/credential-store.ps1`, agent `asana-ticket-analyzer`).
 
 ## La seule étape manuelle : injecter le PAT une fois par poste
 
@@ -12,7 +12,7 @@ C'est donc **la seule chose à faire** sur une nouvelle machine — une fois, ~3
 2. Le stocker dans le Credential Manager **de ce poste** (chemin résolu au runtime) :
    ```bash
    BIN=$(dirname "$(find "$USERPROFILE/.claude/skills" -path '*/asana-triage/bin/asana-api.mjs' -print -quit)")
-   ASANA_CRED_IN='<colle-le-PAT-ici>' powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$BIN/asana-cred.ps1" -Action store
+   CREDENTIAL_IN='<colle-le-PAT-ici>' powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$BIN/../../../scripts/credential-store.ps1" -Action store -Target ASANA_PAT
    ```
 3. Vérifier : `node "$BIN/asana-api.mjs" me` doit afficher ton identité + workspaces.
 

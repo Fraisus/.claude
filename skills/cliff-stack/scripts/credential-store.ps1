@@ -1,20 +1,20 @@
 <#
 .SYNOPSIS
-  Stocke / lit / supprime le PAT Asana dans le Gestionnaire d'identification Windows
-  (Windows Credential Manager, type GENERIC, vault de l'utilisateur courant).
+  Stocke / lit / supprime un secret dans le Gestionnaire d'identification Windows
+  (Windows Credential Manager, type GENERIC, vault de l'utilisateur courant), sous le nom -Target.
   Le secret est chiffre par Windows et n'est lisible que par ce compte sur cette machine.
 
 .USAGE
-  # Stocker (le token n'est PAS passe en argument visible : lu sur stdin)
-  '2/...:...'  | powershell -File asana-cred.ps1 -Action store
-  # Lire (ecrit le token en clair sur stdout, pour usage par curl/node)
-  powershell -File asana-cred.ps1 -Action read
+  # Stocker (le secret n'est PAS passe en argument visible : env CREDENTIAL_IN, pipeline ou stdin)
+  CREDENTIAL_IN='...' powershell -File credential-store.ps1 -Action store -Target NOM
+  # Lire (ecrit le secret en clair sur stdout, sans newline)
+  powershell -File credential-store.ps1 -Action read -Target NOM
   # Supprimer
-  powershell -File asana-cred.ps1 -Action delete
+  powershell -File credential-store.ps1 -Action delete -Target NOM
 #>
 param(
   [Parameter(Mandatory)][ValidateSet('store','read','delete')][string]$Action,
-  [string]$Target = 'ASANA_PAT'
+  [Parameter(Mandatory)][string]$Target
 )
 $ErrorActionPreference = 'Stop'
 
@@ -46,17 +46,17 @@ $PERSIST_LOCAL = [uint32]2  # survit aux redemarrages, vault de l'utilisateur
 switch ($Action) {
   'store' {
     # Source du secret, par ordre de priorite (aucune ne le met en argument visible) :
-    #  1) variable d'env ephemere ASANA_CRED_IN  2) pipeline $input  3) stdin redirige
-    $secret = $env:ASANA_CRED_IN
+    #  1) variable d'env ephemere CREDENTIAL_IN  2) pipeline $input  3) stdin redirige
+    $secret = $env:CREDENTIAL_IN
     if ([string]::IsNullOrWhiteSpace($secret)) { $secret = (@($input) -join "`n") }
     if ([string]::IsNullOrWhiteSpace($secret) -and [Console]::IsInputRedirected) { $secret = [Console]::In.ReadToEnd() }
     $secret = "$secret".Trim()
-    if ([string]::IsNullOrWhiteSpace($secret)) { throw 'Aucun secret recu (env ASANA_CRED_IN / pipeline / stdin vides).' }
+    if ([string]::IsNullOrWhiteSpace($secret)) { throw 'Aucun secret recu (env CREDENTIAL_IN / pipeline / stdin vides).' }
     $blob = [System.Text.Encoding]::Unicode.GetBytes($secret)
     $ptr  = [Runtime.InteropServices.Marshal]::AllocHGlobal($blob.Length)
     [Runtime.InteropServices.Marshal]::Copy($blob, 0, $ptr, $blob.Length)
     $c = New-Object CredMan+CREDENTIAL
-    $c.Type = $GENERIC; $c.TargetName = $Target; $c.UserName = 'asana'
+    $c.Type = $GENERIC; $c.TargetName = $Target; $c.UserName = $Target
     $c.CredentialBlobSize = $blob.Length; $c.CredentialBlob = $ptr; $c.Persist = $PERSIST_LOCAL
     $ok = [CredMan]::CredWriteW([ref]$c, 0)
     $err = [Runtime.InteropServices.Marshal]::GetLastWin32Error()

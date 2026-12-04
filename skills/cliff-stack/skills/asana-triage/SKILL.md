@@ -28,10 +28,10 @@ BIN=$(dirname "$API")
 node "$API" me            # -> identité + workspaces (aucun gid supposé)
 ```
 **Premier lancement sur un nouveau poste** (seule étape manuelle, le secret ne peut pas être dans git) :
-si `node "$API" me` échoue avec « Token introuvable », demander le PAT à l'utilisateur et le stocker
+si `node "$API" me` échoue avec « Secret "ASANA_PAT" illisible », demander le PAT à l'utilisateur et le stocker
 dans le Credential Manager de CE poste, puis revérifier par `node "$API" me` :
 ```bash
-ASANA_CRED_IN='<pat-collé-par-l-utilisateur>' powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$BIN/asana-cred.ps1" -Action store
+CREDENTIAL_IN='<pat-collé-par-l-utilisateur>' powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$BIN/../../../scripts/credential-store.ps1" -Action store -Target ASANA_PAT
 ```
 Le PAT Asana est full-access (pas de read-only) ; stocké chiffré (vault utilisateur Windows), jamais commité.
 Tout le reste (skill, module, agent) est versionné : aucun élément à retrouver/ré-injecter à part ce collage unique.
