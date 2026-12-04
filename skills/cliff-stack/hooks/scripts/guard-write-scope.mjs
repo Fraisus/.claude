@@ -252,6 +252,25 @@ function segmentPaths(segment) {
   return found;
 }
 
+// Last word of a command's arguments, quotes kept inside it; one pass, so a long line costs no more than its length.
+function lastWord(text) {
+  let start = 0;
+  let quote = null;
+  let last = '';
+  for (let i = 0; i <= text.length; i++) {
+    const c = text[i];
+    if (quote) {
+      if (c === quote) quote = null;
+    } else if (c === '"' || c === "'") quote = c;
+    else if (c === undefined || /\s/.test(c)) {
+      if (i > start) last = text.slice(start, i);
+      start = i + 1;
+    }
+  }
+  if (quote && text.length > start) last = text.slice(start);
+  return last;
+}
+
 // Home as the shell starts with it.
 const ENV_HOME = process.env.USERPROFILE || process.env.HOME || '';
 
@@ -372,7 +391,7 @@ run((payload) => {
     const found = segmentPaths(m.groups.args);
     if (found.length > 0) deposits.push(found.reduce((last, p) => (p.index > last.index ? p : last)).value);
     // Only the destination, the last word, is written: an expansion in a source leaves it known.
-    deposits.push(...expansions(m.groups.args.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+\s*$/)?.[0] ?? ''));
+    deposits.push(...expansions(lastWord(m.groups.args)));
   }
   for (const m of matchAll(cmd, String.raw`(?<![0-9&])>{1,2}\s*(?:"([^"]+)"|'([^']+)'|([^\s;&|<>]+))`)) {
     const target = m[1] ?? m[2] ?? m[3];
