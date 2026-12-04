@@ -21,7 +21,7 @@ Sources : registres Packagist des trois paquets, notes de version de leurs dép�
 
 ## Réécriture automatique selon le mode
 
-- **Mode direct** : jeu de règles de la cible, à blanc d'abord, puis appliqué par paliers de version ou par motif. Un jeu complet appliqué d'un coup produit un diff que personne ne relit.
+- **Mode direct** : du jeu de règles de la cible, seules celles qui répondent à une section du guide (retrait, dépréciation, changement de comportement), à blanc d'abord, puis appliquées par paliers de version ou par motif. La modernisation est hors chantier : elle grossit le diff et peut changer un résultat sans message. Un jeu complet appliqué d'un coup produit un diff que personne ne relit.
 - **Mode rétrocompatible** : ne pas régler la cible de l'outil sur le plancher, il écarterait justement les règles qui corrigent les dépréciations de la cible. Choisir les règles une à une, les lancer à blanc, et n'en garder que celles dont la sortie passe le contrôle de syntaxe au plancher.
 - **Les jeux de descente** transforment du code récent pour une vieille version. Ce n'est pas le mode rétrocompatible, qui ne modernise rien ; ils ne servent qu'à réparer une syntaxe trop récente introduite par erreur.
 - **Une réécriture peut changer le comportement** tout en supprimant le message : chaque lot se prouve par les essais et l'exécution, pas par la disparition du diagnostic.
