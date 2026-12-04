@@ -3,7 +3,8 @@
 // stdin holds one question per line; prints its first argument, then the lines answered yes.
 // "c|<class>", "f|<function>", "x|<constant>", "m|<class>::<method>", "n|<class>::<constant>": this binary provides it. "k|<word>": this binary reads the word as a keyword,
 // so that "word(" is no call of a function under it. "p|<function>": answered "p|<function>|<JSON>" when PHP itself
-// provides the function, with the name, the declared type and the variadic mark of each parameter.
+// provides the function, with the name, the declared type and the variadic mark of each parameter. "r|<function>": answered
+// "r|<function>|<return type>" when PHP itself provides the function, the type empty when it declares none.
 // It declares no function and no class of its own: each would read as provided by PHP.
 $mpvFound = array();
 foreach (preg_split('/\R/', trim(stream_get_contents(STDIN))) as $mpvEntry) {
@@ -35,6 +36,12 @@ foreach (preg_split('/\R/', trim(stream_get_contents(STDIN))) as $mpvEntry) {
                 $mpvParameters[] = array($mpvParameter->getName(), $mpvParameter->hasType() ? (string) $mpvParameter->getType() : '', $mpvParameter->isVariadic());
             }
             $mpvFound[] = $mpvEntry . '|' . json_encode($mpvParameters);
+        }
+    } elseif ($mpvEntry[0] === 'r') {
+        $mpvYes = false;
+        $mpvFunction = function_exists($mpvName) ? new ReflectionFunction($mpvName) : null;
+        if ($mpvFunction !== null && $mpvFunction->isInternal() && method_exists($mpvFunction, 'getReturnType')) {
+            $mpvFound[] = $mpvEntry . '|' . ($mpvFunction->hasReturnType() ? (string) $mpvFunction->getReturnType() : '');
         }
     } elseif ($mpvEntry[0] === 'x') {
         $mpvYes = defined($mpvName);

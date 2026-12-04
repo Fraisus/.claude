@@ -29,4 +29,5 @@ description: Rassemble ce qui ne se lit pas dans un dépôt de l'agence MKI pour
 - Dépôts : le skill `finding-bitbucket-repos` (un nom de dépôt diffère souvent de celui du site).
 - Branche de référence d'un dépôt : `git remote show origin` (branche par défaut), confirmée par la branche que vise le déploiement ; branches d'un chantier : celles que l'utilisateur nomme.
 - Déploiement : `bitbucket-pipelines.yml` et `.git-ftp-ignore` du dépôt.
+- Motifs prouvés d'une migration PHP : dans le rapport versionné du site migré, sur sa branche de migration, exclu du déploiement par `.git-ftp-ignore` ; les sites déjà migrés se trouvent par cette branche (`finding-bitbucket-repos`).
 - Copie de la production : archive Duplicator Pro ; le dump SQL et les copies d'origine de `wp-config.php` et `.htaccess` sont sous `dup-installer/dup_descriptors_*/` (`db_dumps/`, `orig_files/`), pas à la racine.

@@ -6,7 +6,7 @@
 
 $builtinTypes = array_flip(array('self', 'static', 'parent', 'int', 'float', 'string', 'bool', 'array', 'callable', 'iterable', 'object', 'mixed', 'void', 'null', 'false', 'true', 'never'));
 $optional = array();
-foreach (array('T_NAME_QUALIFIED', 'T_NAME_FULLY_QUALIFIED', 'T_NAME_RELATIVE', 'T_ENUM', 'T_NULLSAFE_OBJECT_OPERATOR', 'T_ATTRIBUTE', 'T_FN') as $name) {
+foreach (array('T_NAME_QUALIFIED', 'T_NAME_FULLY_QUALIFIED', 'T_NAME_RELATIVE', 'T_ENUM', 'T_NULLSAFE_OBJECT_OPERATOR', 'T_ATTRIBUTE', 'T_FN', 'T_COALESCE', 'T_POW') as $name) {
     $optional[$name] = defined($name) ? constant($name) : -1;
 }
 
@@ -235,7 +235,9 @@ function top_level($arg, $from, $optional)
 }
 
 /** What an argument is written as. a: an array (literal, or a cast of one operand); n: a new object; l: a literal
- *  scalar; z: null; s: unpacked; o: anything else. A named argument reads "name=shape". False: "f(...)", no call. */
+ *  scalar; z: null; s: unpacked; k: a number by its writing (numeric cast of one operand, arithmetic, constants
+ *  only); c:<function>: the result of one call of a function by its name; o: anything else. A named argument reads
+ *  "name=shape". False: "f(...)", no call. */
 function argument_shape($arg, $optional)
 {
     $name = '';
@@ -250,6 +252,7 @@ function argument_shape($arg, $optional)
     }
     $top = top_level($arg, 0, $optional);
     $shape = 'o';
+    $operand = array('name', T_VARIABLE, T_OBJECT_OPERATOR, $optional['T_NULLSAFE_OBJECT_OPERATOR'], T_DOUBLE_COLON, '(', ')', '[', ']');
     if ($count === 1) {
         $word = strtolower($arg[0][1]);
         if ($first === 'name' && $word === 'null') {
@@ -261,9 +264,12 @@ function argument_shape($arg, $optional)
         $shape = 'a';
     } elseif ($first === T_ARRAY_CAST) {
         // Only the cast of one operand: "(array) $a ?: false" may still be false.
-        $operand = array('name', T_VARIABLE, T_OBJECT_OPERATOR, $optional['T_NULLSAFE_OBJECT_OPERATOR'], T_DOUBLE_COLON, '(', ')', '[', ']');
         if (!array_diff(array_slice($top, 1), $operand)) {
             $shape = 'a';
+        }
+    } elseif ($first === T_INT_CAST || $first === T_DOUBLE_CAST) {
+        if (!array_diff(array_slice($top, 1), $operand)) {
+            $shape = 'k';
         }
     } elseif ($first === T_NEW) {
         // "new X(...)" alone: anything read from the object afterwards is another value.
@@ -271,6 +277,16 @@ function argument_shape($arg, $optional)
         $rest = array_slice($top, 1);
         if (!array_diff($rest, $creation) && count(array_keys($rest, '(', true)) < 2) {
             $shape = 'n';
+        }
+    }
+    if ($shape === 'o') {
+        $ids = array_map(function ($token) { return $token[0]; }, $arg);
+        $arithmetic = array_intersect($top, array('+', '-', '*', '/', '%', $optional['T_POW']));
+        $mixed = array_intersect($top, array('.', '?', ':', $optional['T_COALESCE'], T_BOOLEAN_AND, T_BOOLEAN_OR, T_LOGICAL_AND, T_LOGICAL_OR, T_LOGICAL_XOR, '='));
+        if ($top === array('name', '(', ')')) {
+            $shape = 'c:' . strtolower(ltrim(portable($arg[0][1]), '\\'));
+        } elseif (($arithmetic && !$mixed) || (!in_array(T_VARIABLE, $ids, true) && !in_array('(', $top, true) && !$mixed)) {
+            $shape = 'k';
         }
     }
     return $name . $shape;

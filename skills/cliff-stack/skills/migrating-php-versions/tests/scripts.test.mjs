@@ -997,6 +997,12 @@ test('symbols: a value PHP 8 refuses at an array or object parameter is named, t
     'src/old.php': 'class Old { const A = 1; }\n$s = "abc"; echo $s{0}, Old::A, gone_fn();',
   });
   assert.deepEqual([grammar.code, grammar.json.definedNowhere.map((s) => s.name), grammar.json.dynamic, grammar.json.readWithoutGrammar], [1, ['gone_fn', 'Missing'], undefined, ['src/old.php']]);
+  const numeric = symbolsOf('symbols-numeric', { 'src/a.php': 'const RATE = 2;\nfunction label($v) { return $v; }\n$p = number_format(12.5) . number_format((float) $p) . number_format($a + 1) . number_format(-$a) . number_format(RATE * PHP_INT_SIZE);\n$p .= number_format(intval($v)) . number_format(strlen($v)) . substr($s, $n) . round($lot["surface"]);\n$p .= number_format($prix) . number_format(label($v)) . number_format(min($list)) . number_format($v ?? 0) . htmlspecialchars($s, ENT_QUOTES | ENT_HTML5);' });
+  assert.deepEqual([numeric.code, place(numeric.json.strictArguments.toExercise)], [0, [
+    ['number_format', '#1 $num', ['src/a.php:6']],
+    ['round', '#1 $num', ['src/a.php:5']],
+    ['substr', '#2 $offset', ['src/a.php:5']],
+  ]]);
   const old = run('symbol-check.mjs', [symbolProject('symbols-old', { 'src/a.php': 'echo count("abc");' }), '--php', floor.path, '--ini', 'none']);
   assert.ok(floor.id >= 80000 || old.json.strictArguments.unavailable);
 });

@@ -17,8 +17,9 @@
 // (PHP goes on until a value meets the type, or the branch no longer matches); name (Name::class, a callback or
 // a text); attribute (looked up only when the code reads the attribute); string.
 // notChecked, in every report: what an empty list does not prove. A report without alert is no proof of absence.
-// strictArguments: calls of the functions of PHP at a parameter declared as an array or an object. refused, the
-// value written in the call is itself refused; toExercise, the others. Both are listed to be read and exercised
+// strictArguments: calls of the functions of PHP at a parameter declared as an array or an object, or as a number
+// only. refused, the value written in the call is itself refused; toExercise, the others (for a number, the values
+// not written as one). Both are listed to be read and exercised
 // and do not change the exit code.
 // Exit 1 when one of the three lists is not empty, a file could not be read or a binary is unusable; 2 when nothing was checked.
 // Usage: node symbol-check.mjs <manifest.json> --php <binary> --ini <php.ini|none> [--php ... --ini ...]
@@ -260,8 +261,9 @@ for (const list of [report.missing, report.definedNowhere, report.quoted, report
 if (report.definedOnlyInUnloaded?.some((s) => s.kind === 'class')) report.warnings.push('a class that an autoloader loads on demand is listed under definedOnlyInUnloaded like any other: each is read against the autoloader');
 if (report.namedOnly.length) report.warnings.push(`${report.namedOnly.length} classes defined nowhere are only named by an attribute: PHP never looks them up unless the code reads the attribute`);
 
-// strictArguments: calls of functions PHP provides, at the parameters it declares as an array or an object.
-// PHP 7 mostly warns and goes on when such a parameter gets anything else; from 8.0 the call stops on a TypeError.
+// strictArguments: calls of functions PHP provides, at the parameters it declares as an array or an object, or as
+// a number only. PHP 7 mostly warns and goes on when such a parameter gets anything else; from 8.0 the call stops on
+// a TypeError.
 // The types are read from the declarations of the most recent binary; no function is called.
 const strictTypesFrom = 80000;
 const acceptsScalar = new Set(['int', 'float', 'string', 'bool', 'mixed', 'callable']);
@@ -279,13 +281,31 @@ if (reader.id < strictTypesFrom) {
       calls.push({ name: fold(call.alt ?? call.n), file: file.label, line: call.l, shapes: call.a });
     }
   }
+  const parse = (written) => {
+    const [, named = null, shape, callee = null] = written.match(/^(?:([^=:]+)=)?([a-z])(?::(.+))?$/) ?? [];
+    return { named, shape, callee };
+  };
+  const callees = calls.flatMap((c) => c.shapes.map((w) => parse(w).callee).filter(Boolean));
   const declared = new Map();
-  for (const line of (await ask(reader, 'symbols-provided.php', [...new Set(calls.map((c) => `p|${c.name}`))])).split(/\r?\n/)) {
-    const [, name, json] = line.match(/^p\|([^|]+)\|(.*)$/) ?? [];
-    if (name) declared.set(name, JSON.parse(json).map(([parameter, type, variadic], n) => ({ parameter, type, variadic, n: n + 1 })));
+  const returns = new Map();
+  for (const line of (await ask(reader, 'symbols-provided.php', [...new Set([...calls.map((c) => `p|${c.name}`), ...callees.map((f) => `r|${f}`)])])).split(/\r?\n/)) {
+    const [, kind, name, rest] = line.match(/^([pr])\|([^|]+)\|(.*)$/) ?? [];
+    if (kind === 'p') declared.set(name, JSON.parse(rest).map(([parameter, type, variadic], n) => ({ parameter, type, variadic, n: n + 1 })));
+    if (kind === 'r') returns.set(name, rest);
   }
+  // A number by its declaration: null and booleans pass a numeric parameter without stopping.
+  const numericOnly = (type, extra = []) => {
+    const atoms = type.replace(/^\?/, '').toLowerCase().split('|').filter((a) => a && !noValue.has(a) && !extra.includes(a));
+    return atoms.length > 0 && atoms.every((a) => a === 'int' || a === 'float');
+  };
   const refused = [];
   const places = new Map();
+  const placeOf = (where, call) => {
+    const key = `${where.function}|${where.parameter}`;
+    const entry = places.get(key) ?? { ...where, places: new Set(), ...(neverLoaded ? { placesInFilesNeverLoaded: new Set() } : {}) };
+    (neverLoaded?.has(call.file) ? entry.placesInFilesNeverLoaded : entry.places).add(`${call.file}:${call.line}`);
+    places.set(key, entry);
+  };
   let unpacked = 0;
   for (const call of calls) {
     const parameters = declared.get(call.name);
@@ -293,26 +313,27 @@ if (reader.id < strictTypesFrom) {
     let position = 0;
     for (const written of call.shapes) {
       if (written === 's') { unpacked++; break; }
-      const named = written.includes('=') ? written.split('=')[0] : null;
-      const shape = written.slice(-1);
+      const { named, shape, callee } = parse(written);
       const p = named ? parameters.find((q) => q.parameter === named) : parameters[position++] ?? parameters.findLast((q) => q.variadic);
       if (!p?.type) continue;
+      const where = { function: call.name, parameter: `#${p.n} $${p.parameter}`, type: p.type };
       const atoms = p.type.replace(/^\?/, '').toLowerCase().split('|');
       const kinds = atoms.filter((a) => !noValue.has(a));
+      if (numericOnly(p.type)) {
+        // A string that is no number stops here from 8.0; PHP 7 warned and kept what it could read ("250 000" gave 250).
+        if (shape === 'o' || (shape === 'c' && !numericOnly(returns.get(callee) ?? '', ['bool']))) placeOf(where, call);
+        continue;
+      }
       if (!kinds.length || atoms.some((a) => acceptsScalar.has(a))) continue;
       const nullable = p.type.startsWith('?') || atoms.includes('null');
       const takesArray = kinds.includes('array') || kinds.includes('iterable');
       if ((shape === 'a' && takesArray) || (shape === 'n' && kinds.some((a) => a !== 'array'))) continue;
-      const where = { function: call.name, parameter: `#${p.n} $${p.parameter}`, type: p.type };
       // null where the declaration admits it is still listed: a function may refuse it by the other arguments given.
       if (shape === 'l' || (shape === 'z' && !nullable) || shape === 'a' || shape === 'n') {
         refused.push({ ...where, given: { l: 'a literal scalar', z: 'null', a: 'an array', n: 'a new object' }[shape], file: call.file, line: call.line });
         continue;
       }
-      const key = `${where.function}|${where.parameter}`;
-      const entry = places.get(key) ?? { ...where, places: new Set(), ...(neverLoaded ? { placesInFilesNeverLoaded: new Set() } : {}) };
-      (neverLoaded?.has(call.file) ? entry.placesInFilesNeverLoaded : entry.places).add(`${call.file}:${call.line}`);
-      places.set(key, entry);
+      placeOf(where, call);
     }
   }
   const toExercise = [...places.values()].map((e) => ({ ...e, places: [...e.places], ...(e.placesInFilesNeverLoaded ? { placesInFilesNeverLoaded: [...e.placesInFilesNeverLoaded] } : {}) }))
@@ -323,7 +344,7 @@ if (reader.id < strictTypesFrom) {
     toExercise,
     callsWithUnpackedArguments: unpacked,
     notChecked: [
-      'the value each place receives: a place is listed because its argument is not written as an array or an object, only a run with the data that reaches the line tells what it gets',
+      'the value each place receives: a place is listed because its argument is not written in the type declared, only a run with the data that reaches the line tells what it gets',
       'whether PHP 7 already stopped there: a few functions did, and a refused value may break under every version',
       'a new object of another class than the one declared',
       'a function of a namespace defined only in a file that is not loaded: PHP then calls its own, the call is not listed',
@@ -332,11 +353,12 @@ if (reader.id < strictTypesFrom) {
       'the methods of the classes PHP provides, and a function reached by a callback or by a name built at run time',
       'the arguments that follow an unpacked one (...$list)',
       'a function a file also defines (a polyfill): the declaration read is the one of PHP',
-      'a value that is not a number in a calculation or given to a numeric parameter, and an argument outside the domain the function accepts: both stop from 8.0, only a run with such a value shows them',
+      'a value that is not a number in a calculation, and an argument outside the domain the function accepts: both stop from 8.0, only a run with such a value shows them',
+      'a numeric parameter given a cast, a calculation, constants or the result of a function of PHP declared to return a number: not listed, though a constant may hold a text',
     ],
   };
   if (refused.length) report.warnings.push(`${refused.length} calls give a function of PHP a value its parameter refuses as written, a TypeError from 8.0 as soon as the line runs; listed to be read, they do not change the exit code`);
-  if (toExercise.length) report.warnings.push(`strictArguments.toExercise: ${toExercise.reduce((sum, e) => sum + e.places.length + (e.placesInFilesNeverLoaded?.length ?? 0), 0)} calls stop from PHP 8.0 when the value is not the array or the object declared; listed to be exercised, they do not change the exit code`);
+  if (toExercise.length) report.warnings.push(`strictArguments.toExercise: ${toExercise.reduce((sum, e) => sum + e.places.length + (e.placesInFilesNeverLoaded?.length ?? 0), 0)} calls stop from PHP 8.0 when the value is not of the type declared (array, object, or a number); listed to be exercised, they do not change the exit code`);
   if (binaries.every((b) => b.id >= strictTypesFrom)) report.warnings.push('every binary given is PHP 8.0 or later: strictArguments changes nothing between them, it matters for code coming from PHP 7');
 }
 
