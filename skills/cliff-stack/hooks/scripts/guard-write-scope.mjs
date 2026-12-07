@@ -193,8 +193,9 @@ function guardMysql(cmd, allowedDbs) {
     // case-sensitive: -d is another program's option (php -d, mysqldump -d)
     matchAll(cmd, String.raw`\s-D\s*(\S+)`)[0] ||
     match(cmd, String.raw`USE\s+${BT}?([a-zA-Z0-9_\-]+)${BT}?`) ||
-    // positional form, the bare name right before -e (never the value of -u, -h or -P)
-    match(cmd, String.raw`(?<!-[a-zA-Z]|--[a-z\-]{2,20})\s([a-zA-Z0-9_$][a-zA-Z0-9_$\-]*)\s+(?:-[NB]\s+)*(-e|--execute)\b`);
+    // positional form, the bare name right before -e: never the value of a short option that takes one
+    // (-u, -h, -P, -S), while a flag before it (-N, -B) leaves it a database
+    match(cmd, String.raw`(?<!\s-[uhPSDe]|--[a-z\-]{2,20})\s([a-zA-Z0-9_$][a-zA-Z0-9_$\-]*)\s+(?:-[NB]\s+)*(-e|--execute)\b`);
   // SQL words only: never part of an option name (--skip-extended-insert, --add-drop-table)
   if (!match(cmd, String.raw`(?<![\w-])(DROP|CREATE|INSERT|UPDATE|DELETE|TRUNCATE|ALTER|GRANT|REVOKE|RENAME)(?![\w-])`)) return;
   const clean = (name) => trimBoth(name.toLowerCase(), `${BT}"'`);

@@ -67,6 +67,9 @@ Assert-Scope 'CREATE DATABASE IF NOT EXISTS of an extra root: allowed' 0 'mysql 
 Assert-Scope 'SQL word inside an option name, read only: allowed' 0 "mysqldump -uroot -proot --skip-extended-insert --add-drop-table --result-file=`"$zone/d.sql`" other_db"
 Assert-Scope 'php -d is no database option: allowed' 0 "php -d zend_extension=C:/MAMP/bin/php/ext/x.dll -r 1; mysqldump -uroot proj_db --result-file=`"$zone/d.sql`""
 Assert-Scope 'mysql -D foreign with a write: blocked' 2 'mysql -uroot -D other_db -e "DELETE FROM t"'
+Assert-Scope 'positional database after a flag: allowed' 0 'mysql -uroot --password=root -N proj_db -e "DELETE FROM t"'
+Assert-Scope 'positional foreign database after a flag: blocked' 2 'mysql -uroot --password=root -N other_db -e "DELETE FROM t"'
+Assert-Scope 'value of -u taken for no database: blocked' 2 'mysql -u proj_db -e "DELETE FROM other_db.t"'
 $env:USERPROFILE = $realHome
 Remove-Item -Recurse -Force $fakeHome, $extraSite, $env:CLAUDE_PROJECT_DIR
 
