@@ -1,15 +1,21 @@
 #!/usr/bin/env node
-// Sorts a PHP error log produced by a real run: first-party, other code inside the project, outside the project.
+// Sorts what a real run reported, read in a PHP error log or in the folder coverage-prepend.php wrote: first-party, other code inside the project, outside the project.
 // Without --baseline it produces the reference (exit 0). With --baseline (this script's output for the run under
 // the current PHP version) it keeps only what the target version adds (exit 1 when first-party entries remain,
-// when an entry could not be parsed, or when no entry of the project was read at all).
+// when an entry could not be parsed, or when no entry of the project was read at all). "--baseline none" keeps every
+// entry: exit 1 as long as one is first-party.
+// The folder of coverage-prepend.php also holds what the project hides (masked: its own log would not show it), keeps
+// what the @ operator silences apart (silenced, never counted), and proves a silence: the runs are there, with the
+// files they loaded and the level they ended with (recorded).
+// --symbols <report of symbol-check.mjs>: an entry on a line where an argument stops PHP 8 when its type is another
+// carries it (strictArguments). An entry without this mark may still announce a stop further down.
 // --before <dir> (the copy made by fingerprint.mjs snapshot --keep) maps each line back to where it was before
 // the fixes, so an old entry moved by an edit is not counted as new.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { align, isFirstParty, loadManifest, parseArgs, phpLevels as levels, relativeToRoot, withRunRoot } from './lib.mjs';
+import { align, isFirstParty, loadManifest, parseArgs, phpLevels as levels, relativeToRoot, statOrNull, withRunRoot } from './lib.mjs';
 
-const usage = 'usage: log-diagnostics.mjs <manifest.json> <php_error.log> [--baseline <previous-output.json>] [--since "YYYY-MM-DD HH:MM[+HH:MM]"] [--log-root <path the log was written from>] [--before <dir>]';
+const usage = 'usage: log-diagnostics.mjs <manifest.json> <php_error.log|folder of coverage-prepend.php> [--baseline <previous-output.json|none>] [--symbols <symbol-check.json>] [--since "YYYY-MM-DD HH:MM[+HH:MM]"] [--log-root <path the log was written from>] [--before <dir>]';
 const args = parseArgs(process.argv.slice(2));
 if (args._.length < 2) {
   console.error(usage);
@@ -73,7 +79,8 @@ function lineBefore(rel, line) {
   return map ? map[line] ?? null : line;
 }
 
-const groups = { firstParty: new Map(), otherInProject: new Map(), outsideProject: new Map() };
+const recordedDir = statOrNull(args._[1])?.isDirectory() ?? false;
+const groups = { firstParty: new Map(), otherInProject: new Map(), outsideProject: new Map(), ...(recordedDir ? { silenced: new Map() } : {}) };
 let read = 0;
 let beforeSince = 0;
 let unparsed = 0;
@@ -93,7 +100,10 @@ function close(text) {
     [message, file] = [message.slice(0, last) + tail.slice(0, cut), tail.slice(cut + 4)];
     break;
   }
-  const at = readStamp(stamp);
+  add({ at: readStamp(stamp), level, message, file, lineNumber: Number(lineNo) });
+}
+
+function add({ at, level, message, file, lineNumber, silenced, masked, times = 1 }) {
   // An entry that cannot be placed in time (CLI stderr, zone unknown here) is kept.
   if (args.since && at) {
     zones.add(at.zone);
@@ -102,19 +112,46 @@ function close(text) {
   }
   read++;
   const rel = relativeToRoot(pathBase, file);
-  const group = rel === null ? groups.outsideProject : isFirstParty(manifest, rel) ? groups.firstParty : groups.otherInProject;
-  const lineNumber = Number(lineNo);
+  const group = silenced ? groups.silenced : rel === null ? groups.outsideProject : isFirstParty(manifest, rel) ? groups.firstParty : groups.otherInProject;
   const was = lineBefore(rel, lineNumber);
   const key = `${level}|${message}|${rel ?? file}|${was ?? `changed:${lineNumber}`}`;
   const known = group.get(key);
-  if (known) known.count++;
-  else group.set(key, { key, level, message, file: rel ?? file.replace(/\\/g, '/'), line: lineNumber, ...(was === lineNumber ? {} : { lineBefore: was }), count: 1 });
+  if (known) { known.count += times; if (masked) known.masked = true; }
+  else group.set(key, { key, level, message, file: rel ?? file.replace(/\\/g, '/'), line: lineNumber, ...(was === lineNumber ? {} : { lineBefore: was }), ...(masked ? { masked } : {}), count: times });
+}
+
+const labels = { 1: 'Fatal error', 2: 'Warning', 4: 'Parse error', 8: 'Notice', 16: 'Fatal error', 32: 'Warning', 64: 'Fatal error', 128: 'Warning', 256: 'Fatal error', 512: 'Warning', 1024: 'Notice', 2048: 'Strict Standards', 4096: 'Recoverable fatal error', 8192: 'Deprecated', 16384: 'Deprecated' };
+/** The runs coverage-prepend.php recorded. A run proves its silence when it loaded first-party code and kept the recorder in place. */
+function readRuns(dir) {
+  const recorded = { runs: 0, neverEnded: 0, loadedFirstParty: 0, silenceProvenBy: 0, handlerReplaced: 0, exceptionHandler: 0, php: [], levelAtEnd: {} };
+  for (const name of readdirSync(dir)) {
+    if (name.endsWith('.started')) recorded.neverEnded++;
+    if (!name.endsWith('.json')) continue;
+    const run = JSON.parse(readFileSync(join(dir, name), 'utf8'));
+    if (!run?.messages) throw new Error(`${name}: not written by this version of coverage-prepend.php`);
+    recorded.runs++;
+    if (!recorded.php.includes(run.php)) recorded.php.push(run.php);
+    recorded.levelAtEnd[run.levelAtEnd] = (recorded.levelAtEnd[run.levelAtEnd] ?? 0) + 1;
+    const own = run.files.some((file) => { const rel = relativeToRoot(pathBase, file); return rel !== null && isFirstParty(manifest, rel); });
+    if (own) recorded.loadedFirstParty++;
+    if (run.handlerReplaced) recorded.handlerReplaced++;
+    if (run.exceptionHandler) recorded.exceptionHandler++;
+    if (own && !run.handlerReplaced) recorded.silenceProvenBy++;
+    const at = { written: new Date(run.startedAt * 1000).toISOString().slice(0, 19).replace('T', ' '), zone: 'UTC' };
+    for (const m of run.messages) {
+      const message = m.message.split(/\r?\nStack trace:/)[0];
+      const place = ` in ${m.file}:${m.line}`;
+      add({ at, level: labels[m.type] ?? 'Unknown error', message: message.endsWith(place) ? message.slice(0, -place.length) : message, file: m.file, lineNumber: m.line, silenced: m.silenced, masked: m.masked, times: m.count });
+    }
+  }
+  return recorded;
 }
 
 let pending = null;
 let inTrace = false;
 const end = () => { if (pending !== null) close(pending); pending = null; inTrace = false; };
-for (const line of readFileSync(args._[1], 'utf8').split(/\r?\n/)) {
+const recorded = recordedDir ? readRuns(args._[1]) : null;
+for (const line of recorded ? [] : readFileSync(args._[1], 'utf8').split(/\r?\n/)) {
   if (entryStart.test(line)) { end(); pending = line; }
   else if (otherDated.test(line) || pending === null) { end(); if (wrapped.test(line)) unparsed++; }
   else if (inTrace) continue;
@@ -128,21 +165,40 @@ if (sinceInstant === null && zones.size > 1) {
   console.error(`the log is written in several time zones (${[...zones].join(', ')}): give --since with an offset, as in "2026-12-03 00:37+01:00"`);
   process.exit(2);
 }
-const baseline = args.baseline ? JSON.parse(readFileSync(args.baseline, 'utf8')) : null;
+const baseline = args.baseline === 'none' ? { groups: {} } : args.baseline ? JSON.parse(readFileSync(args.baseline, 'utf8')) : null;
 const before = baseline ? Object.values(baseline.groups).flat() : [];
 const known = new Set(before.map((d) => d.key));
 // PHP rewords and relevels messages between versions: a baseline entry on the same line is shown, never used to drop.
 const sameLine = Map.groupBy(before, (d) => `${d.file}|${d.line}`);
-const report = { entriesRead: read, entriesBeforeSince: beforeSince, entriesUnparsed: unparsed, warnings: [], summary: {}, groups: {} };
+const strict = new Map();
+if (args.symbols) {
+  const found = JSON.parse(readFileSync(args.symbols, 'utf8')).strictArguments;
+  if (!found) throw new Error(`${args.symbols}: no strictArguments, symbol-check.mjs needs a PHP 8 binary to list them`);
+  const mark = (place, e) => strict.set(place, [...new Set([...(strict.get(place) ?? []), `${e.function}() ${e.parameter}: ${e.type}`])]);
+  for (const e of found.refused) mark(`${e.file}:${e.line}`, e);
+  for (const e of found.toExercise) for (const place of [...e.places, ...(e.placesInFilesNeverLoaded ?? [])]) mark(place, e);
+}
+const silenceProven = recorded !== null && recorded.silenceProvenBy > 0;
+const report = { ...(recorded ? { recorded } : {}), entriesRead: read, entriesBeforeSince: beforeSince, entriesUnparsed: unparsed, warnings: [], summary: {}, groups: {} };
 if (unparsed) report.warnings.push(`${unparsed} entries look like a PHP message but could not be read (no location, or wrapped in another writer's format): read them in the log, they are in no group`);
 const inProject = groups.firstParty.size + groups.otherInProject.size;
-if (!read) report.warnings.push('no PHP entry read: wrong file, error logging off, or everything is older than --since; an empty result is not a clean result. A run that really logs nothing is proven by a witness entry left in both the reference run and this one');
+if (recorded) {
+  if (!recorded.loadedFirstParty) report.warnings.push(`${recorded.runs} runs recorded, none loaded a first-party file: nothing of the perimeter was run, or it ran from another path (--log-root)`);
+  if (recorded.neverEnded) report.warnings.push(`${recorded.neverEnded} runs were stopped from outside, or in a shutdown function of the project, or are still running: what they reported last is lost, the log of PHP may hold it`);
+  if (recorded.handlerReplaced) report.warnings.push(`${recorded.handlerReplaced} runs ended with another error handler in place: what was emitted after it was set went to it alone; error-masks.mjs locates it`);
+  if (recorded.exceptionHandler) report.warnings.push(`${recorded.exceptionHandler} runs ended with an exception handler in place: an error that stopped them may be known to it alone`);
+  report.notSeen = ['messages emitted while the code had its own error handler in place, even when it restored the previous one', 'an exception or a TypeError the code catches and drops', 'what the runs did not execute'];
+}
+if (recorded) { if (!read && !silenceProven) report.warnings.push('no message recorded, and no run proves that silence'); }
+else if (!read) report.warnings.push('no PHP entry read: wrong file, error logging off, or everything is older than --since; an empty result is not a clean result. A run that really logs nothing is proven by a witness entry left in both the reference run and this one');
 else if (!groups.firstParty.size && !groups.otherInProject.size) {
   report.warnings.push(`none of the ${read} entries is under ${pathBase.root}: the log was written from another path (copy, container, symlink), pass --log-root`);
 }
 for (const [name, group] of Object.entries(groups)) {
   const all = [...group.values()].sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
-  const kept = all.filter((d) => !known.has(d.key)).map((d) => {
+  const kept = all.filter((d) => !known.has(d.key)).map((entryRead) => {
+    const arguments8 = strict.get(`${entryRead.file}:${entryRead.line}`);
+    const d = arguments8 ? { ...entryRead, strictArguments: arguments8 } : entryRead;
     const earlier = sameLine.get(`${d.file}|${d.lineBefore === undefined ? d.line : d.lineBefore}`);
     if (!earlier) return d;
     // Rewording alone is noise across a major version; a line that only warned and now stops the run is not.
@@ -159,4 +215,4 @@ for (const [name, group] of Object.entries(groups)) {
   };
 }
 console.log(JSON.stringify(report, null, 1));
-process.exit(baseline && (report.groups.firstParty.length || unparsed || !inProject) ? 1 : 0);
+process.exit(baseline && (report.groups.firstParty.length || unparsed || recorded?.neverEnded || !(inProject || silenceProven)) ? 1 : 0);

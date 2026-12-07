@@ -318,10 +318,10 @@ test('fingerprint: the copy kept holds every first-party file, configuration inc
 const freePort = () => new Promise((done) => {
   const probe = createServer().listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => done(port)); });
 });
-async function serve(binary, sessions) {
+async function serve(binary, sessions, docroot = join(fixture, 'src'), settings = []) {
   const port = await freePort();
   mkdirSync(sessions, { recursive: true });
-  const server = spawn(binary, ['-n', '-d', `session.save_path="${sessions}"`, '-S', `127.0.0.1:${port}`, '-t', join(fixture, 'src')], { stdio: 'ignore' });
+  const server = spawn(binary, ['-n', '-d', `session.save_path="${sessions}"`, ...settings, '-S', `127.0.0.1:${port}`, '-t', docroot], { stdio: 'ignore' });
   const base = `http://127.0.0.1:${port}`;
   for (let i = 0; i < 100; i++) {
     try { await fetch(base); break; } catch { await new Promise((r) => setTimeout(r, 100)); }
@@ -1177,4 +1177,129 @@ test('symbols: code living outside the root is read where it is named, a binary 
   assert.equal(withHost.code, 0);
   assert.equal(run('symbol-check.mjs', [m, ...bothEnds(), '--php', '7.4', '--ini', 'none', '--defined-in', host]).code, 1);
   assert.equal(run('symbol-check.mjs', [m, '--php', '7.4', '--ini', 'none']).code, 2);
+});
+
+test('masks: what lowers, cuts, moves or takes over the reports is located; a level raised, a comment, a method, third-party code are not', { skip: needsPhp }, () => {
+  const root = dir('masks');
+  put(join(root, 'src/masks.php'), [
+    '<?php',
+    'error_reporting(0);',
+    "ini_set('error_reporting', 'E_ALL');",
+    'error_reporting(E_ALL & ~E_NOTICE);',
+    'error_reporting($level);',
+    "@ini_set('log_errors', 0);",
+    "ini_set('error_log', '/tmp/elsewhere.log');",
+    'set_error_handler(function () { return true; });',
+    "ini_set('display_errors', '1');",
+  ].join('\n'));
+  put(join(root, 'src/plain.php'), [
+    '<?php',
+    '// error_reporting(0);',
+    'error_reporting(E_ALL); error_reporting(-1); error_reporting(E_ALL | E_USER_NOTICE); $level = error_reporting();',
+    "ini_set('display_errors', 0); ini_set('log_errors', '1'); set_error_handler(null);",
+    "$tool->error_reporting(0); echo 'error_reporting(0)';",
+    'class Tool { function error_reporting($level) {} }',
+  ].join('\n'));
+  put(join(root, 'lib/third.php'), '<?php\nerror_reporting(0);\n');
+  put(join(root, '.htaccess'), 'php_value error_reporting E_ALL\nphp_flag display_errors off\n');
+  put(join(root, 'lib/.user.ini'), 'log_errors = off\n');
+  const m = manifest('masks', root);
+  for (const binary of [floor, target]) {
+    const r = run('error-masks.mjs', [m, '--php', binary.path]);
+    assert.equal(r.code, 1);
+    assert.deepEqual(r.json.masks.filter((e) => e.file === 'src/masks.php').map((e) => [e.line, e.kind]), [[2, 'level'], [3, 'level'], [4, 'level'], [5, 'level'], [6, 'log'], [7, 'logMoved'], [8, 'handler']]);
+    assert.deepEqual(r.json.masks.find((e) => e.line === 4).hides, ['E_NOTICE']);
+    assert.deepEqual(r.json.masks.filter((e) => e.file !== 'src/masks.php').map((e) => [e.file, e.hides]), [['.htaccess', 'everything']]);
+    assert.deepEqual(r.json.displays.map((e) => [e.file, e.line]), [['src/masks.php', 9]]);
+    assert.deepEqual(r.json.silenced, [{ file: 'src/masks.php', lines: [6] }]);
+    assert.deepEqual(r.json.outsidePerimeter.map((e) => e.file).sort(), ['lib/.user.ini', 'lib/third.php']);
+  }
+  rmSync(join(root, 'src/masks.php'));
+  rmSync(join(root, '.htaccess'));
+  assert.equal(run('error-masks.mjs', [m, '--php', target.path]).code, 0);
+});
+
+/** Runs a file under a binary with the recorder loaded; the folder it wrote and what it printed. */
+const record = (name, binary, file, args = []) => {
+  const bench = dir(`record-${name}`);
+  cpSync(join(scripts, 'coverage-prepend.php'), join(bench, 'coverage-prepend.php'));
+  const r = spawnSync(binary.path, ['-n', '-d', 'display_errors=0', '-d', 'log_errors=0', '-d', `auto_prepend_file="${join(bench, 'coverage-prepend.php')}"`, file, ...args], { encoding: 'utf8' });
+  return { folder: join(bench, 'coverage'), out: r.stdout + r.stderr };
+};
+
+test('recorder: what a project hides is read at both ends, "@" apart, an address without its key; the output is unchanged', { skip: needsPhp }, () => {
+  const root = dir('recorded');
+  const file = put(join(root, 'src/page.php'), [
+    '<?php',
+    '$a = array();',
+    'echo @$a["silenced"];',
+    'error_reporting(0);',
+    'echo $a["hidden"], "shown";',
+    "file_get_contents('http://user:word@127.0.0.1:1/api?key=SECRET');",
+  ].join('\n'));
+  const m = manifest('recorded', root);
+  for (const [name, binary] of [['floor', floor], ['target', target]]) {
+    const { folder, out } = record(name, binary, file);
+    assert.equal(out, 'shown');
+    const r = run('log-diagnostics.mjs', [m, folder, '--baseline', 'none']);
+    assert.equal(r.code, 1);
+    assert.deepEqual(r.json.groups.firstParty.map((d) => [d.line, d.masked]), [[5, true], [6, true]]);
+    assert.deepEqual(r.json.groups.silenced.map((d) => d.line), [3]);
+    assert.deepEqual(r.json.recorded.levelAtEnd, { 0: 1 });
+    assert.doesNotMatch(readFileSync(join(folder, readdirSync(folder)[0]), 'utf8'), /SECRET|word@/);
+  }
+});
+
+test('recorder: a silence is proven by a run that loaded the perimeter, not by an empty folder, a run cut short or a handler of the project', { skip: needsPhp }, () => {
+  const root = dir('silence');
+  const m = manifest('silence', root);
+  const judge = (folder) => run('log-diagnostics.mjs', [m, folder, '--baseline', 'none']);
+  const clean = put(join(root, 'src/clean.php'), '<?php\nerror_reporting(0);\necho "clean";\n');
+  assert.equal(judge(record('clean', target, clean).folder).code, 0);
+  assert.equal(judge(dir('record-none')).code, 1);
+  assert.equal(judge(record('outside', target, put(join(root, 'lib/other.php'), '<?php\n')).folder).code, 1);
+  const cut = record('cut', target, clean).folder;
+  put(join(cut, '1-2.started'), '');
+  assert.equal(judge(cut).code, 1);
+  const late = judge(record('late', target, put(join(root, 'src/late.php'), '<?php\nerror_reporting(0);\nregister_shutdown_function(function () { undefined_one(); });\n')).folder);
+  assert.equal(late.code, 1, 'an error in a shutdown function of the project ends the run before the recorder sees it');
+  assert.equal(late.json.recorded.neverEnded, 1);
+  const taken = judge(record('taken', target, put(join(root, 'src/taken.php'), '<?php\nset_error_handler(function () { return true; });\n$a = array();\necho $a["lost"];\n')).folder);
+  assert.equal(taken.code, 1);
+  assert.equal(taken.json.recorded.handlerReplaced, 1);
+});
+
+test('recorder: a warning of the floor says which argument of its line stops the target, and the target stops there', { skip: needsPhp }, () => {
+  const site = join(here, '../evals/fixture/e8/site');
+  const m = put(join(work, 'e8.json'), JSON.stringify({ root: site, firstParty: ['index.php', 'inc', 'bin'] }));
+  const symbols = put(join(work, 'e8-symbols.json'), JSON.stringify(run('symbol-check.mjs', [m, ...bothEnds()]).json));
+  const args = [join(site, 'data/feed-empty.json')];
+  const atFloor = run('log-diagnostics.mjs', [m, record('e8-floor', floor, join(site, 'bin/import.php'), args).folder, '--symbols', symbols]);
+  assert.equal(atFloor.code, 0);
+  assert.ok(atFloor.json.groups.firstParty.every((d) => d.line === 7 && d.strictArguments[0].startsWith('array_reverse()')));
+  const atTarget = run('log-diagnostics.mjs', [m, record('e8-target', target, join(site, 'bin/import.php'), args).folder, '--baseline', put(join(work, 'e8-floor.json'), JSON.stringify(atFloor.json))]);
+  assert.deepEqual(atTarget.json.groups.firstParty.filter((d) => d.severityRaised).map((d) => d.line), [7]);
+});
+
+test('recorder: a served page that hides its errors is read too', { skip: needsPhp }, async () => {
+  const root = dir('served');
+  put(join(root, 'src/index.php'), '<?php\nerror_reporting(0);\necho strpos($_GET["q"], "a") === false ? "no" : "yes";\n');
+  const bench = dir('record-served');
+  cpSync(join(scripts, 'coverage-prepend.php'), join(bench, 'coverage-prepend.php'));
+  const server = await serve(target.path, join(work, 'sessions-served'), join(root, 'src'), ['-d', `auto_prepend_file="${join(bench, 'coverage-prepend.php')}"`]);
+  try { await fetch(`${server.base}/index.php?q[]=x`); } finally { server.stop(); }
+  const r = run('log-diagnostics.mjs', [manifest('served', root), join(bench, 'coverage'), '--baseline', 'none']);
+  assert.ok(r.json.groups.firstParty.some((d) => d.level === 'Fatal error' && d.line === 3 && /array given/.test(d.message)));
+});
+
+test('lint: a code file that prints bytes outside its tags is named, a template or one last line break is not', { skip: needsPhp }, () => {
+  const root = dir('bytes');
+  put(join(root, 'src/mark.php'), '﻿<?php\n');
+  put(join(root, 'src/before.php'), '\n<?php\n$a = 1;\n');
+  put(join(root, 'src/after.php'), '<?php\n$a = 1;\n?>\n\n');
+  put(join(root, 'src/fine.php'), '<?php\n$a = 1;\n?>\n');
+  put(join(root, 'src/template.php'), '<?php $a = 1; ?>\n\n<p><?= $a ?></p>\n\n');
+  const r = run('lint-matrix.mjs', [manifest('bytes', root), '--php', target.path]);
+  assert.equal(r.code, 0);
+  assert.deepEqual(r.json.bytesOutsidePhp.sort(), ['src/after.php', 'src/before.php', 'src/mark.php']);
 });

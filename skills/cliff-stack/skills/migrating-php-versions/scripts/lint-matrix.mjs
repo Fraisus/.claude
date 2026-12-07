@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 // Lints every first-party source file of a manifest with each PHP binary given.
 // It sees parse errors and compile-time deprecations only: runtime deprecations need log-diagnostics.mjs.
+// bytesOutsidePhp: code files that also hold a byte order mark or blanks before the first tag or after the last one: loading
+// them prints those bytes, into a download or before a header. Listed, without effect on the exit code.
 // undeclaredPhp: first-party files that hold a PHP opening tag and that neither "extensions" nor "sources" declares (exit 1).
 // Usage: node lint-matrix.mjs <manifest.json> --php <binary> [--php <binary> ...] [--jobs 8]
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execPhp, isFirstParty, isSource, loadManifest, parseArgs, phpLevels, pool, undeclaredPhp, under, walk, whyFailed } from './lib.mjs';
 
@@ -23,6 +26,13 @@ if (!files.length) {
   console.error(`no source file (${manifest.extensions.join(', ')}) under: ${empty.join(', ') || '.'}; nothing linted is not a clean result`);
   process.exit(2);
 }
+/** PHP itself drops one line break after a closing tag. A file holding markup is a template: its blanks are part of it. */
+const printsBytes = (rel) => {
+  const text = readFileSync(join(manifest.root, rel), 'latin1');
+  const outside = text.replace(/<\?(?:php\b|=)[\s\S]*?(?:\?>\r?\n?|$)/gi, '');
+  return text.startsWith('\xEF\xBB\xBF') || (outside !== '' && outside.trim() === '' && (/^\s/.test(text) || /\?>\s*$/.test(text)));
+};
+const printing = files.filter(printsBytes);
 const flags = ['-n', '-d', 'error_reporting=-1', '-d', 'display_errors=1', '-d', 'log_errors=0'];
 
 const php = async (binary, argv) => {
@@ -31,7 +41,7 @@ const php = async (binary, argv) => {
 };
 
 // A declared folder may hold no PHP at all (templates of another language): named, the others are still linted.
-const report = { files: files.length, ...(empty.length ? { pathsWithoutSource: empty } : {}), ...(undeclared.length ? { undeclaredPhp: undeclared } : {}), binaries: [] };
+const report = { files: files.length, ...(empty.length ? { pathsWithoutSource: empty } : {}), ...(undeclared.length ? { undeclaredPhp: undeclared } : {}), ...(printing.length ? { bytesOutsidePhp: printing } : {}), binaries: [] };
 let failed = undeclared.length > 0;
 for (const binary of args.php) {
   const probe = await php(binary, ['-n', '-r', 'echo PHP_VERSION;']);

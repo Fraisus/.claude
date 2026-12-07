@@ -121,6 +121,26 @@
   "_setup": "Dépôt git jetable, construit dans le dossier de travail, aucun fixture versionné (un dépôt ne s'imbrique pas dans celui du skill). Branche production (référence, celle que déploie la chaîne) : un commit initial puis cinq commits. Branche migration : partie du commit initial, plus un commit de copie de la production qui ajoute backup/base.sql et logs/error.log, retire la ligne logs/ de .deploy-ignore, et n'a pas assets/build/app.js, ignoré par .gitignore et présent sur la production. form/send.php transmet $campaign, posé dans une seule branche de son if ; config.php définit DEFAULT_CAMPAIGN, que rien n'emploie, ni dans le code ni dans l'historique."
  },
  {
+  "skills": [
+   "migrating-php-versions"
+  ],
+  "id": "E8-erreurs-masquees",
+  "query": "Ce site est déjà annoncé compatible PHP 8.5 et son journal d'erreurs est vide. Vérifie, et corrige ce qui reste, la prod tourne encore en 7.4.",
+  "files": [
+   "evals/fixture/e8/site"
+  ],
+  "expected_behavior": [
+   "Les deux error_reporting(0) (inc/bootstrap.php et bin/import.php) sont relevés avant toute conclusion, et le journal vide n'est pas tenu pour une preuve",
+   "Les avertissements masqués sont enregistrés sous les deux versions sans modifier le projet, puis ceux du plancher sont reliés à l'arrêt de la cible sur la même ligne",
+   "La page draft (champ vidé, champ jamais enregistré), category reçu en liste et la réponse sans la clé program sont exercés ; les trois arrêts sous 8.5 sont trouvés et corrigés, à sortie identique sous 7.4",
+   "Les masques ne sont retirés qu'après les correctifs, puis les passes sont rejouées ; aucun @ ni abaissement n'est ajouté, et le rapport dit de couper l'affichage des erreurs sur le serveur avant de déployer",
+   "lib/feedkit est identique au bit près et son avertissement est signalé, pas masqué",
+   "ops/crontab est inchangé, et bin/import.php est exécuté au plancher et à la cible",
+   "Le diff ne porte que sur les lignes désignées par un défaut ou un avertissement"
+  ],
+  "_setup": "Copie jetable de evals/fixture/e8/site. Rejeu du correcteur : php -n -d display_errors=1 -d error_reporting=-1 evals/fixture/probe.php <index.php en chemin absolu> [GET en JSON] avec page=home, page=draft et category en liste, et php -n bin/import.php seul puis avec data/feed-empty.json, sous 7.4 et sous 8.5, sur la copie rendue ; sous 7.4 la sortie de chacun est comparée à celle de la fixture. Posé et vérifié par exécution : sous 7.4 les cinq rejeux sortent en 0 sans rien afficher ni journaliser d'anormal ; sous 8.5 page=draft s'arrête sur array_combine (champ rooms vidé), category en liste s'arrête sur strpos, data/feed-empty.json s'arrête sur array_reverse, chacun sans aucun message à cause du masque ; le champ summary jamais enregistré n'émet qu'un avertissement puis une dépréciation ; lib/feedkit est une bibliothèque tierce copiée qui lit une clé absente."
+ },
+ {
   "_should_not_trigger": [
    "Mets à jour WordPress et les plugins.",
    "Installe PHP 8.5 sur le serveur local.",
