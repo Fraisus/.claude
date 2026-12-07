@@ -20,6 +20,7 @@ description: Rassemble ce qui ne se lit pas dans un dépôt de l'agence MKI pour
 - Une migration PHP met les outils partagés à jour sur leur dernière version compatible, et non sur la version figée en production.
 - Rien n'est imposé aux clients ni à leurs utilisateurs : ni rotation de mots de passe, ni changement des clés de salage.
 - Données de suivi, leads, e-mails et envois au CRM ne sont jamais modifiés par une migration.
+- Commentaires WordPress des visiteurs : aucun site client ne les exploite. Le thème supprime la fonction (filtres `comments_open` et `pings_open`, menus retirés, aucun gabarit de commentaires), et la base est vidée de ses commentaires après chaque copie de la production.
 - Plugins, CMS et CRM tiers ne sont jamais migrés par l'agence : seul son propre code l'est.
 - Une faille ancienne se signale, elle ne se corrige pas dans la migration.
 - Les pages de test, `record-data.php` et `logs/` d'outils-lp ne sont pas déployés sur les sites.
