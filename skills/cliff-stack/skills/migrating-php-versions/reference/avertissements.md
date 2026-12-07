@@ -33,7 +33,7 @@ node scripts/log-diagnostics.mjs <manifeste> <dossier d'après correctifs>/cover
 - `recorded` : exécutions, niveau de rapport à la fin de chacune, exécutions qui ont chargé du code maison. Elles prouvent un silence qu'un journal vide ne prouve pas. `--baseline none` ne retire rien et sort en 1 tant qu'il reste un message du périmètre.
 - L'adresse citée par un message est coupée avant ses paramètres et sans son compte : un journal ordinaire, lui, garde la clé d'accès en clair.
 
-Ce que l'enregistrement ne voit pas : un message émis pendant que le projet a son propre gestionnaire (`handlerReplaced` quand il est encore en place à la fin, rien quand il a été retiré entre-temps), une erreur que le code attrape et ignore, une erreur dans une fonction d'arrêt du projet (`neverEnded`), ce que les exécutions n'ont pas parcouru. Pour un gestionnaire maison, le lire dit où vont ses messages.
+Ce que l'enregistrement ne voit pas : un message émis pendant que le projet a son propre gestionnaire (`handlerReplaced` quand il est encore en place à la fin, ce qui suffit à sortir en 1 avec `--baseline`, rien quand il a été retiré entre-temps), une erreur que le code attrape et ignore, une erreur qui arrête une fonction d'arrêt du projet (`neverEnded`), un destructeur ou un tampon de sortie vidé en fin d'exécution (seul l'échec servi ou le code de sortie le montre), ce que les exécutions n'ont pas parcouru. Pour un gestionnaire maison, le lire dit où vont ses messages.
 
 ## Trier : de l'avertissement à la panne
 
@@ -64,7 +64,7 @@ Une famille se corrige à l'endroit où la donnée entre, une fois, et non par u
 | Octets émis hors de PHP | Aucun message tant que rien n'envoie d'en-tête ; un fichier téléchargé est abîmé | `bytesOutsidePhp` de `lint-matrix` ; retirer la marque d'ordre des octets, les blancs, la balise fermante en fin de fichier |
 | Appel distant par une fonction de fichier | Message qui écrit l'adresse et sa clé d'accès au journal | Le client HTTP du socle, qui rend l'échec au lieu de l'afficher : même délai, même issue sur échec, réponse refusée hors du statut de succès. Une clé déjà au journal de production se signale |
 
-Un message qui trahit un défaut (nom mal écrit, source débranchée) ne se comble pas : la règle est dans SKILL.md.
+Un message qui trahit un défaut (nom mal écrit, source débranchée) ne se comble pas : [correctifs.md](correctifs.md), lot final.
 
 ## Retirer un masque
 

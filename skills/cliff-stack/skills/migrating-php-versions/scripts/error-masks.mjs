@@ -11,14 +11,13 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execPhp, isFirstParty, isSource, loadManifest, parseArgs, undeclaredPhp, under, walk, whyFailed } from './lib.mjs';
+import { directoryConfiguration, execPhp, finish, isFirstParty, isSource, loadManifest, parseArgs, undeclaredPhp, under, walk, whyFailed } from './lib.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 const stop = (message) => { console.error(message); process.exit(2); };
 if (!args._[0] || !args.php) stop('usage: error-masks.mjs <manifest.json> --php <binary>');
 const manifest = loadManifest(args._[0]);
 
-const configuration = /(?:^|\/)(?:\.htaccess|\.user\.ini|php\.ini)$/i;
 /** A configuration file acts on its folder and below: one above a first-party path governs it too. */
 const governs = (rel) => {
   const folder = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
@@ -30,7 +29,7 @@ const walked = [...walk(manifest)];
 let sources = 0;
 for (const rel of walked) {
   const own = isFirstParty(manifest, rel);
-  const isConfiguration = configuration.test(rel);
+  const isConfiguration = directoryConfiguration.test(rel);
   if (!isConfiguration && !isSource(manifest, rel)) continue;
   if (own && !isConfiguration) sources++;
   const text = readFileSync(join(manifest.root, rel), 'latin1');
@@ -69,9 +68,8 @@ if (report.masks.length) report.warnings.push('an empty or short error log prove
 if (report.displays.length) report.warnings.push('errors are shown to the visitor by the code or the configuration of the project: once a mask is lifted, its warnings reach the page, with paths and addresses');
 if (report.outsidePerimeter.some((m) => m.kind !== 'display')) report.warnings.push('other code of the project also changes what PHP reports (often the CMS or framework, after its own setting): the level a recorded run ended with tells whether it acted');
 report.notChecked = [
-  'a function called by a name built at run time, a directive whose name is in a variable',
+  'a function called by its name in a text or under an alias, a directive whose name is in a variable',
   'code kept outside the source files, and the configuration of the server itself',
   'what a handler does with the messages it receives, and an exception the code catches and drops',
 ];
-console.log(JSON.stringify(report, null, 1));
-process.exit(report.masks.length || report.unreadable.length || undeclared.length ? 1 : 0);
+finish(report, report.masks.length || report.unreadable.length || undeclared.length ? 1 : 0);

@@ -11,9 +11,9 @@
 // carries it (strictArguments). An entry without this mark may still announce a stop further down.
 // --before <dir> (the copy made by fingerprint.mjs snapshot --keep) maps each line back to where it was before
 // the fixes, so an old entry moved by an edit is not counted as new.
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { align, isFirstParty, loadManifest, parseArgs, phpLevels as levels, relativeToRoot, statOrNull, withRunRoot } from './lib.mjs';
+import { align, finish, isFirstParty, loadManifest, parseArgs, phpLevels as levels, relativeToRoot, statOrNull, withRunRoot } from './lib.mjs';
 
 const usage = 'usage: log-diagnostics.mjs <manifest.json> <php_error.log|folder of coverage-prepend.php> [--baseline <previous-output.json|none>] [--symbols <symbol-check.json>] [--since "YYYY-MM-DD HH:MM[+HH:MM]"] [--log-root <path the log was written from>] [--before <dir>]';
 const args = parseArgs(process.argv.slice(2));
@@ -53,7 +53,7 @@ function instant({ written, zone }) {
 // whole log is written in one zone (an application that sets its own zone mixes two in the same log).
 const sinceForm = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?(Z|[+-]\d{2}:?\d{2})?$/.exec(args.since ?? '');
 const sinceInstant = sinceForm?.[1] ? Date.parse(args.since.replace(' ', 'T')) : null;
-if ((args.since !== undefined && !sinceForm) || Number.isNaN(sinceInstant)) {
+if ((args.since !== undefined && !sinceForm) || Number.isNaN(sinceInstant) || (args.since && sinceInstant === null && statOrNull(args._[1])?.isDirectory())) {
   console.error(usage);
   process.exit(2);
 }
@@ -104,6 +104,9 @@ function close(text) {
 }
 
 function add({ at, level, message, file, lineNumber, silenced, masked, times = 1 }) {
+  // Code compiled at run time is named after the place that compiles it.
+  const compiled = /^(.+?)\((\d+)\) : (?:eval\(\)'d code|runtime-created function)/.exec(file);
+  if (compiled) [file, lineNumber] = [compiled[1], Number(compiled[2])];
   // An entry that cannot be placed in time (CLI stderr, zone unknown here) is kept.
   if (args.since && at) {
     zones.add(at.zone);
@@ -130,6 +133,7 @@ function readRuns(dir) {
     const run = JSON.parse(readFileSync(join(dir, name), 'utf8'));
     if (!run?.messages) throw new Error(`${name}: not written by this version of coverage-prepend.php`);
     recorded.runs++;
+    firstRun = Math.min(firstRun, run.startedAt * 1000);
     if (!recorded.php.includes(run.php)) recorded.php.push(run.php);
     recorded.levelAtEnd[run.levelAtEnd] = (recorded.levelAtEnd[run.levelAtEnd] ?? 0) + 1;
     const own = run.files.some((file) => { const rel = relativeToRoot(pathBase, file); return rel !== null && isFirstParty(manifest, rel); });
@@ -147,6 +151,7 @@ function readRuns(dir) {
   return recorded;
 }
 
+let firstRun = Infinity;
 let pending = null;
 let inTrace = false;
 const end = () => { if (pending !== null) close(pending); pending = null; inTrace = false; };
@@ -187,7 +192,7 @@ if (recorded) {
   if (recorded.neverEnded) report.warnings.push(`${recorded.neverEnded} runs were stopped from outside, or in a shutdown function of the project, or are still running: what they reported last is lost, the log of PHP may hold it`);
   if (recorded.handlerReplaced) report.warnings.push(`${recorded.handlerReplaced} runs ended with another error handler in place: what was emitted after it was set went to it alone; error-masks.mjs locates it`);
   if (recorded.exceptionHandler) report.warnings.push(`${recorded.exceptionHandler} runs ended with an exception handler in place: an error that stopped them may be known to it alone`);
-  report.notSeen = ['messages emitted while the code had its own error handler in place, even when it restored the previous one', 'an exception or a TypeError the code catches and drops', 'what the runs did not execute'];
+  report.notSeen = ['messages emitted while the code had its own error handler in place, even when it restored the previous one', 'an exception or a TypeError the code catches and drops', 'an error that stops a destructor, an output buffer or a session handler once the run is over', 'what the runs did not execute'];
 }
 if (recorded) { if (!read && !silenceProven) report.warnings.push('no message recorded, and no run proves that silence'); }
 else if (!read) report.warnings.push('no PHP entry read: wrong file, error logging off, or everything is older than --since; an empty result is not a clean result. A run that really logs nothing is proven by a witness entry left in both the reference run and this one');
@@ -214,5 +219,6 @@ for (const [name, group] of Object.entries(groups)) {
     severityRaised: kept.filter((d) => d.severityRaised).length,
   };
 }
-console.log(JSON.stringify(report, null, 1));
-process.exit(baseline && (report.groups.firstParty.length || unparsed || recorded?.neverEnded || !(inProject || silenceProven)) ? 1 : 0);
+// A log says when it was last written, not when its first entry was made nor by which version.
+finish(report, baseline && (report.groups.firstParty.length || unparsed || (recorded ? recorded.neverEnded || recorded.handlerReplaced || !silenceProven : !inProject)) ? 1 : 0,
+  [recorded ? { versions: recorded.php, from: recorded.runs ? firstRun : 0 } : { versions: [], from: statSync(args._[1]).mtimeMs }]);

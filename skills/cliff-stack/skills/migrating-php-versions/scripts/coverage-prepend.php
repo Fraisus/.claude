@@ -9,17 +9,15 @@
 // A project that declares its own auto_prepend_file keeps it: put a prepend-chain.php next to the copy that requires it.
 // Written for the oldest PHP still found on a server: no syntax newer than 5.3.
 if (!function_exists('mpv_coverage_write')) {
-    /** Records a message; without argument, gives back those recorded. */
-    function mpv_message($type = null, $text = '', $file = '', $line = 0, $silenced = false, $masked = false)
+    /** Records a message; without type, gives back those recorded. The last write done, $written names its file: what
+     *  comes later (an output buffer, a destructor, a session) is added to it. */
+    function mpv_message($type = null, $text = '', $file = '', $line = 0, $silenced = false, $masked = false, $written = null)
     {
         static $messages = array();
+        static $late = null;
         if ($type === null) {
-            return array_values($messages);
-        }
-        // An address in a message may carry a key or an account: what identifies neither the call nor its place is cut.
-        $text = preg_replace(array('~(\b[a-z][a-z0-9+.-]*://)[^\s/@]*@~i', '~(\b[a-z][a-z0-9+.-]*://[^\s?]*)\?[^\s)\'"]*~i'), array('$1...@', '$1?...'), (string) $text);
-        if (!preg_match('//u', $text)) {
-            $text = preg_replace('/[\x80-\xff]/', '?', $text);
+            $late = $written;
+            return array_map('mpv_readable', array_values($messages));
         }
         $key = $type . '|' . $text . '|' . $file . '|' . $line . '|' . ($silenced ? 1 : 0) . ($masked ? 1 : 0);
         if (isset($messages[$key])) {
@@ -27,6 +25,23 @@ if (!function_exists('mpv_coverage_write')) {
         } else {
             $messages[$key] = array('type' => $type, 'message' => $text, 'file' => $file, 'line' => $line, 'silenced' => $silenced, 'masked' => $masked, 'count' => 1);
         }
+        if ($late !== null) {
+            $run = json_decode(file_get_contents($late), true);
+            $run['messages'] = array_map('mpv_readable', array_values($messages));
+            file_put_contents($late, json_encode($run));
+        }
+    }
+
+    /** Cleaned when written, not when emitted: a regular expression run in the handler would change preg_last_error(). */
+    function mpv_readable($message)
+    {
+        // An address in a message may carry a key or an account: what identifies neither the call nor its place is cut.
+        $text = preg_replace(array('~(\b[a-z][a-z0-9+.-]*://)[^\s/@]*@~i', '~(\b[a-z][a-z0-9+.-]*://[^\s?]*)\?[^\s)\'"]*~i'), array('$1...@', '$1?...'), $message['message']);
+        if (!preg_match('//u', $text)) {
+            $text = preg_replace('/[\x80-\xff]/', '?', $text);
+        }
+        $message['message'] = $text;
+        return $message;
     }
 
     function mpv_handler($type, $text, $file = '', $line = 0)
@@ -36,7 +51,7 @@ if (!function_exists('mpv_coverage_write')) {
         $fatal = 4437;
         $level = error_reporting();
         $set = ini_get('error_reporting');
-        $silenced = ($level & ~$fatal) === 0 && ($set === false || $set === '' || ((int) $set & ~$fatal) !== 0);
+        $silenced = ($level & ~$fatal) === 0 && ((int) $set & ~$fatal) !== 0;
         mpv_message($type, $text, $file, $line, $silenced, !$silenced && !($level & $type));
         return false;
     }
@@ -62,7 +77,7 @@ if (!function_exists('mpv_coverage_write')) {
             'levelAtEnd' => error_reporting(),
             'handlerReplaced' => $handler !== 'mpv_handler',
             'exceptionHandler' => $exceptions !== null,
-            'messages' => mpv_message(),
+            'messages' => mpv_message(null, '', '', 0, false, false, $last ? $name . '.json' : null),
             'files' => get_included_files(),
             'lines' => $lines,
         )));
@@ -81,6 +96,11 @@ if (!function_exists('mpv_coverage_write')) {
     file_put_contents($mpvName . '.started', '');
     if (function_exists('xdebug_start_code_coverage')) {
         xdebug_start_code_coverage(XDEBUG_CC_UNUSED | XDEBUG_CC_DEAD_CODE);
+    }
+    // Left unset, the directive is empty, as it is once the project has emptied it: the level in force is written in it.
+    if ((string) ini_get('error_reporting') === '') {
+        // The same level given again is not written.
+        error_reporting(error_reporting(error_reporting() ^ 1));
     }
     set_error_handler('mpv_handler');
     register_shutdown_function('mpv_coverage_write', $mpvName, time());

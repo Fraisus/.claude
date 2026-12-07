@@ -13,7 +13,7 @@
 //        node guide.mjs check <guide.json> <notes.json>
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseArgs } from './lib.mjs';
+import { finish, parseArgs } from './lib.mjs';
 
 const manual = 'https://www.php.net/manual/en';
 const stop = (message) => { console.error(message); process.exit(2); };
@@ -102,8 +102,7 @@ if (mode === 'fetch') {
   report.sectionsToAnswer = report.versions.flatMap((v) => v.pages.flatMap((p) => p.sections)).length;
   mkdirSync(args.out, { recursive: true });
   writeFileSync(join(args.out, 'guide.json'), JSON.stringify(report, null, 1));
-  console.log(JSON.stringify({ ...report, versions: report.versions.map((v) => ({ version: v.version, pages: v.pages.map((p) => ({ page: p.page, file: p.file, sections: p.sections.length })) })) }, null, 1));
-  process.exit(report.failed.length || !report.sectionsToAnswer ? 1 : 0);
+  finish({ ...report, versions: report.versions.map((v) => ({ version: v.version, pages: v.pages.map((p) => ({ page: p.page, file: p.file, sections: p.sections.length })) })) }, report.failed.length || !report.sectionsToAnswer ? 1 : 0);
 }
 
 if (mode === 'check') {
@@ -127,8 +126,7 @@ if (mode === 'check') {
     unanswered: due.filter((s) => !answer(s.id)).map(({ id, title, version, page: name }) => ({ id, title, version, page: name })),
     notesOfNoSection: Object.keys(notes).filter((id) => !known.has(id)),
   };
-  console.log(JSON.stringify(report, null, 1));
-  process.exit(report.unanswered.length || report.guideNotRead.length || !due.length ? 1 : 0);
+  finish(report, report.unanswered.length || report.guideNotRead.length || !due.length ? 1 : 0);
 }
 
 stop('usage: guide.mjs fetch|check ...');

@@ -27,7 +27,7 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execPhp, isFirstParty, isSource, loadManifest, parseArgs, probePhp, undeclaredPhp, uniqueName, walk, whyFailed } from './lib.mjs';
+import { execPhp, finish, isFirstParty, isSource, loadManifest, parseArgs, probePhp, undeclaredPhp, uniqueName, walk, whyFailed } from './lib.mjs';
 
 const usesShown = 20;
 const stop = (message) => { console.error(message); process.exit(2); };
@@ -113,7 +113,7 @@ for (const [n, binary] of args.php.entries()) {
   binaries.push({ binary, label, ...probe });
   report.binaries.push({ binary: posix(binary), version: label, ini: args.ini[n] === 'none' ? null : posix(args.ini[n]), ...(probe.alsoLoaded.length ? { alsoLoaded: probe.alsoLoaded } : {}) });
 }
-if (!binaries.length) { console.log(JSON.stringify(report, null, 1)); process.exit(2); }
+if (!binaries.length) finish(report, 2);
 if (args.ini.includes('none')) report.warnings.push('--ini none: a binary answers without the extensions the server loads, so their functions are under definedNowhere and their calls are not in strictArguments; give the configuration file of the server');
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -392,7 +392,6 @@ if (report.quoted.length) report.warnings.push(`${report.quoted.length} names so
 if (binaries.length === 1) report.warnings.push('one binary: nothing is compared across versions, what it lacks is under definedNowhere');
 if (!neverLoaded) report.warnings.push('no --coverage: symbols defined only in files a run never loads are not looked for');
 
-console.log(JSON.stringify(report, null, 1));
 const unloadedCounted = (report.definedOnlyInUnloaded?.length ?? 0) - onlyOtherCase;
 const failed = report.missing.length || report.definedNowhere.length || unloadedCounted || undeclared.length || unreadable.length || binaries.length < args.php.length;
-process.exit(failed ? 1 : 0);
+finish(report, failed ? 1 : 0, [{ versions: binaries.map((b) => b.version) }]);

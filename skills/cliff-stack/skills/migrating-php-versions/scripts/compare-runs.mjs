@@ -9,9 +9,9 @@
 // --ignore <id>: a step known to differ by construction (it prints the version); listed, never counted.
 // Two passes that both failed are never "identical": the step did not reach its processing.
 // Usage: node compare-runs.mjs <pass-a> <pass-b> [--noise <pass-a-again>] [--ignore <id> ...]
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { hunks, parseArgs, sameFile, statOrNull } from './lib.mjs';
+import { finish, hunks, parseArgs, sameFile, statOrNull } from './lib.mjs';
 
 const args = parseArgs(process.argv.slice(2), ['ignore']);
 const [passA, passB] = args._;
@@ -24,7 +24,8 @@ if (sameFile(passA, passB)) {
   process.exit(2);
 }
 // What the tool that wrote the pass recorded about it (the PHP version, for run-cli.mjs).
-const passFacts = (dir) => (existsSync(join(dir, 'pass.json')) ? readFileSync(join(dir, 'pass.json'), 'utf8') : null);
+const passRecord = (dir) => (existsSync(join(dir, 'pass.json')) ? JSON.parse(readFileSync(join(dir, 'pass.json'), 'utf8')) : null);
+const passFacts = (dir) => { const record = passRecord(dir); return record && JSON.stringify({ ...record, perimeter: undefined }); };
 if (args.noise && passFacts(args.noise) !== passFacts(passA)) {
   console.error(`--noise was not made like <pass-a> (${passFacts(args.noise)} against ${passFacts(passA)}): it would mask what differs between the two versions`);
   process.exit(2);
@@ -173,5 +174,10 @@ const recorded = args.noise ? passFacts(passA) : '{}';
 if (recorded === null || Object.values(JSON.parse(recorded)).includes(null)) report.warnings.push('the PHP version of <pass-a> and of the noise pass is not recorded: check by hand that both were made under the same');
 if (noiseUnusable.length) report.warnings.push(`--noise masked nothing for ${noiseUnusable.join(', ')}: the noise pass lacks the step or did not end like <pass-a>`);
 for (const id of ignored) if (!report.ignored.includes(id)) report.warnings.push(`--ignore ${id}: no such step in either pass`);
-console.log(JSON.stringify(report, null, 1));
-process.exit(!compared || Object.keys(report.different).length || report.bothFailed.length || report.missing.length ? 1 : 0);
+/** The version a pass was made under, when its tool recorded it, and when its first step was written. */
+const origin = (dir) => {
+  const facts = passRecord(dir) ?? {};
+  const written = readdirSync(dir).map((id) => join(dir, id, 'meta.json')).filter(existsSync).map((f) => statSync(f).mtimeMs);
+  return { versions: [facts.version ?? facts.server?.slice(4)].filter(Boolean), from: written.length ? Math.min(...written) : 0, perimeter: facts.perimeter };
+};
+finish(report, !compared || Object.keys(report.different).length || report.bothFailed.length || report.missing.length ? 1 : 0, [origin(passA), origin(passB)]);

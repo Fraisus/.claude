@@ -9,7 +9,7 @@
 // Usage: node replay.mjs <journey.json> <base-url> <pass-dir>
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseArgs, readSteps, writeStep } from './lib.mjs';
+import { finish, parseArgs, perimeterOfPass, readSteps, writeStep } from './lib.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 const [journeyFile, baseUrl, passDir] = args._;
@@ -30,6 +30,7 @@ const fill = (text) => text.replace(/\{\{([\w.-]+)\}\}/g, (all, name) => {
 
 // What the server says it runs, when it says so: compare-runs.mjs checks a noise pass was made under the same.
 let server = null;
+const perimeter = perimeterOfPass();
 const report = { steps: steps.length, base: base.origin, dir: passDir.replace(/\\/g, '/'), missed: [], unproven: [], failed: [] };
 for (const step of steps) {
   missing.clear();
@@ -75,6 +76,5 @@ for (const step of steps) {
   if (meta.failed) report.failed.push(step.id);
 }
 mkdirSync(passDir, { recursive: true });
-writeFileSync(join(passDir, 'pass.json'), JSON.stringify({ server }));
-console.log(JSON.stringify(report, null, 1));
-process.exit(report.missed.length || report.failed.length ? 1 : 0);
+writeFileSync(join(passDir, 'pass.json'), JSON.stringify({ server, ...perimeter }));
+finish(report, report.missed.length || report.failed.length ? 1 : 0, [{ versions: server ? [server.slice(4)] : [] }]);

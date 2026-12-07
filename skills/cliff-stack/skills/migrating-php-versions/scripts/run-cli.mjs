@@ -7,7 +7,7 @@
 // Usage: node run-cli.mjs <steps.json> <out-dir> --php <binary> --ini <php.ini|none> [--php ... --ini ...] [--define key=value ...]
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { execPhp, iniDefine, parseArgs, probePhp, readSteps, uniqueName, writeStep } from './lib.mjs';
+import { execPhp, finish, iniDefine, parseArgs, perimeterOfPass, probePhp, readSteps, uniqueName, writeStep } from './lib.mjs';
 
 const args = parseArgs(process.argv.slice(2), ['php', 'ini', 'define']);
 const [stepsFile, outDir] = args._;
@@ -20,6 +20,7 @@ const defines = (args.define ?? []).flatMap((d) => ['-d', iniDefine(d)]);
 
 const report = { steps: steps.length, passes: [] };
 const dirs = new Set();
+const perimeter = perimeterOfPass();
 let failed = false;
 for (const [n, binary] of args.php.entries()) {
   const ini = args.ini[n];
@@ -33,7 +34,7 @@ for (const [n, binary] of args.php.entries()) {
   // Files PHP read on top of the one asked for: the pass ran with them too.
   if (alsoLoaded.length) pass.alsoLoaded = alsoLoaded;
   mkdirSync(pass.dir, { recursive: true });
-  writeFileSync(join(pass.dir, 'pass.json'), JSON.stringify({ version }));
+  writeFileSync(join(pass.dir, 'pass.json'), JSON.stringify({ version, ...perimeter }));
   for (const step of steps) {
     // Code runs from a file: PHP skips auto_prepend_file for -r, which would leave the step out of a coverage pass.
     let target = [step.file];
@@ -56,5 +57,4 @@ for (const [n, binary] of args.php.entries()) {
   failed ||= pass.missed.length > 0 || pass.failed.length > 0;
   report.passes.push(pass);
 }
-console.log(JSON.stringify(report, null, 1));
-process.exit(failed ? 1 : 0);
+finish(report, failed ? 1 : 0, report.passes.some((p) => p.version) ? [{ versions: report.passes.map((p) => p.version).filter(Boolean) }] : []);

@@ -10,7 +10,7 @@ import { createReadStream, readFileSync, writeFileSync } from 'node:fs';
 import { copyFile, mkdir, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { isFirstParty, isSource, loadManifest, parseArgs, pool, walk } from './lib.mjs';
+import { finish, isFirstParty, isSource, loadManifest, parseArgs, pool, walk } from './lib.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 const [mode, manifestFile, snapshotFile] = args._;
@@ -60,7 +60,7 @@ if (mode === 'snapshot') {
       await copyFile(join(manifest.root, rel), join(args.keep, rel));
     });
   }
-  console.log(JSON.stringify({ files: Object.keys(current).length, snapshot: snapshotFile, kept: args.keep ? kept.length : 0 }));
+  finish({ files: Object.keys(current).length, snapshot: snapshotFile, kept: args.keep ? kept.length : 0 }, 0);
 } else {
   const report = {
     files: Object.keys(before).length,
@@ -68,6 +68,5 @@ if (mode === 'snapshot') {
     removed: Object.keys(before).filter((rel) => !(rel in current)),
     added: Object.keys(current).filter((rel) => !(rel in before)),
   };
-  console.log(JSON.stringify(report, null, 1));
-  process.exit(report.modified.length + report.removed.length + report.added.length ? 1 : 0);
+  finish(report, report.modified.length + report.removed.length + report.added.length ? 1 : 0);
 }

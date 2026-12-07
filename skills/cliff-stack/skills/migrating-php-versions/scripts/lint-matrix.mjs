@@ -7,7 +7,7 @@
 // Usage: node lint-matrix.mjs <manifest.json> --php <binary> [--php <binary> ...] [--jobs 8]
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { execPhp, isFirstParty, isSource, loadManifest, parseArgs, phpLevels, pool, undeclaredPhp, under, walk, whyFailed } from './lib.mjs';
+import { execPhp, finish, isFirstParty, isSource, loadManifest, parseArgs, phpLevels, pool, undeclaredPhp, under, walk, whyFailed } from './lib.mjs';
 
 const args = parseArgs(process.argv.slice(2), ['php']);
 const jobs = Number(args.jobs ?? 8);
@@ -65,5 +65,4 @@ for (const binary of args.php) {
   report.binaries.push({ binary: binary.replace(/\\/g, '/'), version: probe.out.trim(), errors, deprecations: diagnostics.length - errors, diagnostics });
   failed ||= diagnostics.length > 0;
 }
-console.log(JSON.stringify(report, null, 1));
-process.exit(failed ? 1 : 0);
+finish(report, failed ? 1 : 0, [{ versions: report.binaries.map((b) => b.version).filter(Boolean) }]);

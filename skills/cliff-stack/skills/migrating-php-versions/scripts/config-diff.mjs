@@ -7,7 +7,7 @@
 // missingExtensions: loaded by A, not by B. notCompared: forced here so that startup messages are shown instead of
 // being written to the log the configuration file names.
 // Usage: node config-diff.mjs <php-a> <php.ini-a> <php-b> <php.ini-b>
-import { discardLog, execPhp, sameFile, whyFailed } from './lib.mjs';
+import { discardLog, execPhp, finish, sameFile, whyFailed } from './lib.mjs';
 
 const [phpA, iniA, phpB, iniB] = process.argv.slice(2);
 if (!iniB) {
@@ -41,7 +41,7 @@ async function side(binary, ini) {
 try {
   const [a, b] = [await side(phpA, iniA), await side(phpB, iniB)];
   const changed = (x, y) => Object.keys(x).filter((k) => k in y && x[k] !== y[k]).sort().map((k) => ({ directive: k, a: x[k], b: y[k] }));
-  console.log(JSON.stringify({
+  finish({
     a: { version: a.configured.version, ini: a.configured.ini.replace(/\\/g, '/'), alsoLoaded: a.configured.alsoLoaded, startupMessages: a.configured.startup },
     b: { version: b.configured.version, ini: b.configured.ini.replace(/\\/g, '/'), alsoLoaded: b.configured.alsoLoaded, startupMessages: b.configured.startup },
     removedDirectives: Object.keys(a.configured.directives).filter((k) => !(k in b.configured.directives)).sort(),
@@ -49,7 +49,7 @@ try {
     defaultChanged: changed(a.bare.directives, b.bare.directives),
     valueChanged: changed(a.configured.directives, b.configured.directives),
     notCompared: Object.keys(forced),
-  }, null, 1));
+  }, 0, [{ versions: [a.configured.version, b.configured.version] }]);
 } catch (error) {
   console.error(error.message);
   process.exit(2);

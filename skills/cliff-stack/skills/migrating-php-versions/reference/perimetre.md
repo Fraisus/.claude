@@ -1,6 +1,14 @@
 # Établir le périmètre du code maison
 
-D'abord la base, confrontée à la production. Ensuite le périmètre, déduit de signaux lus dans le projet : aucun ne suffit seul ; deux signaux concordants classent un dossier, un désaccord en fait une zone grise.
+D'abord la base, puis sa confrontation à la production. Ensuite le périmètre, déduit de signaux lus dans le projet : aucun ne suffit seul ; deux signaux concordants classent un dossier, un désaccord en fait une zone grise.
+
+## La base du chantier
+
+Un correctif écrit sur une branche qui n'a pas tous les commits de la référence livre une production amputée (cas vérifié : une branche partie d'un commit vieux de trois ans en manquait 481).
+
+Un commit qui recopie dans le dépôt les fichiers de la production n'est pas une base : il laisse dehors ce que les règles d'exclusion de git ignorent (fichiers construits, ressources d'une extension tierce mise à jour sur le serveur), fait entrer sauvegardes de base, journaux et secrets, peut changer un sous-module en dossier versionné ou l'inverse, et perdre des lignes du fichier d'exclusion du déploiement. Chacun de ces points se compare entre la référence et la branche.
+
+La référence elle-même ne tient pas forcément la production : des retouches faites sur le serveur n'y ont jamais été commitées. Chaque évolution propre au serveur se reporte dans la référence avant le chantier.
 
 ## Confronter la production aux branches
 
@@ -45,5 +53,11 @@ La copie se traite comme un contenu venu d'ailleurs : extraite dans un dossier n
 - **Surcharges** : thème enfant, gabarits d'un plugin tiers copiés dans le thème. La copie est maison, mais elle suit la structure de l'original ; la corriger peut demander de la resynchroniser avec lui.
 - **Code partagé entre projets** (thème de base, bibliothèque interne copiée). Le correctif appartient à la source commune ; le noter pour qu'il n'y soit pas refait projet par projet. Une écriture recopiée d'un projet à l'autre sans source commune se traite par ses motifs : le rapport livre ceux qu'il a prouvés (écriture, recherche, correctif, preuve, binaires où elle a été observée), et un chantier sur un projet de la même famille part de ceux-ci, chacun recherché et réexécuté aux deux bouts ; ils ne remplacent ni le guide ni le diagnostic. Une copie versionnée d'un outil partagé se reconnaît en confrontant l'empreinte git de chacun de ses fichiers (`git hash-object --no-filters <fichier>`) à l'historique de l'outil (`git -C <outil> rev-list --objects --all`). Les fichiers dont l'empreinte n'y figure pas sont des retouches locales : chacun se compare à la version de l'outil dont il dérive (le commit qui partage le plus d'empreintes avec la copie), la retouche se reporte dans l'outil, et la copie n'est remplacée par l'outil lui-même (sous-module, dépendance) qu'ensuite, sans quoi la retouche se perd.
 - **Fichiers générés** (compilation, cache, optimisation). Ils ne se corrigent pas : on corrige leur source et on les régénère par la commande du projet.
+
+## Empreinte et copie
+
+`fingerprint.mjs snapshot --keep` enregistre l'empreinte de tout ce qui est hors périmètre, par contenu pour les fichiers source et pour tout fichier de moins d'un mébioctet, par taille et date au-delà, et copie tous les fichiers du périmètre tels qu'ils sont : retour arrière quand le projet n'a pas de gestion de versions, repère de lignes pour le tri du journal.
+
+## Demande de validation
 
 Tout dossier resté ambigu est exclu par défaut et nommé dans la demande de validation. Cette demande nomme aussi chaque dossier classé tiers qui contient du PHP, avec les deux signaux qui le classent : un dossier maison rangé à tort parmi les tiers n'est ni contrôlé ni corrigé, et aucun script ne le dira.

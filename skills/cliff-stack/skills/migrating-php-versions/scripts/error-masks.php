@@ -51,7 +51,7 @@ function directive_effect($name, $value)
             }
             return array('kind' => 'level', 'hides' => $hidden === null ? 'known at run time only' : (count($hidden) === 14 ? 'everything' : $hidden));
         case 'log_errors':
-            return $off ? array('kind' => 'log') : null;
+            return in_array($plain, array('1', 'on', 'yes', 'true'), true) ? null : array('kind' => 'log');
         case 'error_log':
             return array('kind' => 'logMoved');
         case 'display_errors':
@@ -117,7 +117,8 @@ function read_source($code, $silenced)
         $effect = null;
         $written = $name . '(' . implode(', ', $given) . ')';
         if ($name === 'error_reporting') {
-            $effect = $given[0] === '' || strtolower($given[0]) === 'null' ? null : directive_effect($name, $given[0]);
+            // null empties the level before PHP 8, and leaves it as it is since.
+            $effect = $given[0] === '' ? null : directive_effect($name, $given[0]);
         } elseif ($name === 'set_error_handler' || $name === 'set_exception_handler') {
             $effect = strtolower($given[0]) === 'null' ? null : array('kind' => 'handler');
             $written = $name . '(...)';
@@ -134,9 +135,9 @@ function read_source($code, $silenced)
 function read_configuration($text)
 {
     $places = array();
-    foreach (preg_split('/\R/', $text) as $n => $line) {
+    foreach (preg_split('/\R/', preg_replace('/^\xEF\xBB\xBF/', '', $text)) as $n => $line) {
         // The web server hands its values over as text, where a constant is worth 0; a .ini file evaluates it.
-        $served = preg_match('/^\s*php_(?:admin_)?(?:value|flag)\s+(\w+)\s+["\']?(.+?)["\']?\s*$/i', $line, $m);
+        $served = preg_match('/^\s*php_(?:admin_)?(?:value|flag)\s+"?(\w+)"?\s+["\']?(.+?)["\']?\s*$/i', $line, $m);
         if ($served || preg_match('/^\s*(error_reporting|log_errors|error_log|display_errors)\s*=\s*(.*?)\s*(?:;.*)?$/i', $line, $m)) {
             $effect = directive_effect($m[1], $served ? "'" . $m[2] . "'" : $m[2]);
             if ($effect) {

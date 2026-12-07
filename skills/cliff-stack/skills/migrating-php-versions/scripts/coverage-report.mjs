@@ -8,7 +8,7 @@
 // Usage: node coverage-report.mjs <manifest.json> <coverage-dir> [--run-root <path the run was made from>]
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { isFirstParty, isSource, loadManifest, parseArgs, relativeToRoot, undeclaredPhp, walk, withRunRoot } from './lib.mjs';
+import { finish, isFirstParty, isSource, loadManifest, parseArgs, relativeToRoot, undeclaredPhp, walk, withRunRoot } from './lib.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 if (args._.length < 2) {
@@ -95,5 +95,4 @@ if (written.length) {
 }
 if (report.php.length > 1) report.warnings.push(`runs of several PHP versions are added up (${report.php.join(', ')}): a line run under one counts as run`);
 if (report.runsWithoutDriver && usable) report.warnings.push(`${report.runsWithoutDriver} runs had no coverage driver: what they executed is not counted`);
-console.log(JSON.stringify(report, null, 1));
-process.exit(usable && ran.size ? (undeclared.length ? 1 : 0) : 2);
+finish(report, usable && ran.size ? (undeclared.length ? 1 : 0) : 2, [{ versions: report.php, from: written.length ? Math.min(...written) : 0 }]);

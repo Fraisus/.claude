@@ -1,12 +1,15 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 const toPosix = (p) => p.replace(/\\/g, '/');
 const trimSlashesEnd = (p) => p.replace(/\/+$/, '');
 const trimSlashes = (p) => toPosix(p).replace(/^\.?\/+|\/+$/g, '');
 
+let manifestRead = null;
 export function loadManifest(file) {
+  manifestRead ??= file;
   const m = JSON.parse(readFileSync(file, 'utf8'));
   for (const key of ['root', 'firstParty']) {
     if (!m[key] || !m[key].length) throw new Error(`manifest: "${key}" is required`);
@@ -328,6 +331,55 @@ export function writeStep(passDir, id, outcome, expect, files) {
   writeFileSync(join(dir, 'meta.json'), JSON.stringify(meta, null, 1));
   for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
   return meta;
+}
+
+/** The first-party files that decide what a run does, as they are now: one print for their names and contents, and the
+ *  instant the last of them changed (the change time too: a file put back with its old date still changed). */
+export function perimeterState(m) {
+  const hash = createHash('sha256');
+  let changed = 0;
+  for (const rel of [...walk(m)].filter((r) => isFirstParty(m, r) && (isSource(m, r) || directoryConfiguration.test(r))).sort()) {
+    const abs = join(m.root, rel);
+    hash.update(`${rel}\0`).update(readFileSync(abs)).update('\0');
+    const { mtimeMs, ctimeMs } = statSync(abs);
+    changed = Math.max(changed, mtimeMs, ctimeMs);
+  }
+  return { print: hash.digest('hex'), changed };
+}
+
+/** The print of the perimeter for a pass made with --proof, to be kept with it; nothing otherwise. */
+export function perimeterOfPass() {
+  const at = process.argv.indexOf('--proof');
+  return at > 0 ? { perimeter: perimeterState(loadManifest(join(dirname(process.argv[at + 1]), 'manifest.json'))).print } : {};
+}
+
+/** Files that set PHP for their folder and below. */
+export const directoryConfiguration = /(?:^|\/)(?:\.htaccess|\.user\.ini|php\.ini)$/i;
+
+/** Ends a script: prints its report and exits. With --proof <work folder>/<name>.json, the report is also written there
+ *  with what check-steps.mjs reads: the exit code, the state of the perimeter (manifest.json of that folder), and each
+ *  input with its versions, its date and whether the perimeter changed since. A report made now from an old pass is old.
+ *  inputs: [{ versions, from, perimeter }], from in milliseconds; without it, the run itself. perimeter: the print the
+ *  pass recorded, which also sees a file removed since or an old pass copied; without it, the dates are compared. */
+export function finish(report, code, inputs = [{ versions: [] }]) {
+  console.log(JSON.stringify(report, null, 1));
+  const at = process.argv.indexOf('--proof');
+  if (at > 0) {
+    const file = process.argv[at + 1];
+    const [script, mode] = [basename(process.argv[1], '.mjs'), process.argv[2]];
+    const due = join(dirname(file), 'manifest.json');
+    if (manifestRead && !sameFile(manifestRead, due)) throw new Error(`--proof: made with ${manifestRead}, the work folder is checked against ${due}`);
+    const state = perimeterState(loadManifest(due));
+    const proof = {
+      command: /^(?:snapshot|verify|fetch|check)$/.test(mode) ? `${script} ${mode}` : script,
+      options: process.argv.filter((a) => a.startsWith('--')),
+      exit: code,
+      perimeter: state.print,
+      inputs: inputs.map(({ versions, from = performance.timeOrigin, perimeter }) => ({ versions, from: new Date(from).toISOString(), perimeterChangedSince: perimeter ? perimeter !== state.print : state.changed > from })),
+    };
+    writeFileSync(file, JSON.stringify({ proof, ...report }, null, 1));
+  }
+  process.exit(code);
 }
 
 export const readSteps = (file) => {

@@ -9,7 +9,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scripts = resolve(process.env.MPV_SCRIPTS ?? join(here, '../scripts'));
@@ -1186,8 +1186,8 @@ test('masks: what lowers, cuts, moves or takes over the reports is located; a le
     'error_reporting(0);',
     "ini_set('error_reporting', 'E_ALL');",
     'error_reporting(E_ALL & ~E_NOTICE);',
-    'error_reporting($level);',
-    "@ini_set('log_errors', 0);",
+    'error_reporting(null);',
+    "@ini_set('log_errors', $on);",
     "ini_set('error_log', '/tmp/elsewhere.log');",
     'set_error_handler(function () { return true; });',
     "ini_set('display_errors', '1');",
@@ -1261,6 +1261,12 @@ test('recorder: a silence is proven by a run that loaded the perimeter, not by a
   const cut = record('cut', target, clean).folder;
   put(join(cut, '1-2.started'), '');
   assert.equal(judge(cut).code, 1);
+  for (const [name, binary] of [['floor', floor], ['target', target]]) {
+    const buffered = put(join(root, 'src/buffered.php'), '<?php\nerror_reporting(0);\nob_start(function ($b) { $x = $undefined; return $b; });\necho "a";\n');
+    assert.equal(judge(record(`buffered-${name}`, binary, buffered).folder).code, 1, 'a message of an output buffer flushed at the end');
+    const emptied = put(join(root, 'src/emptied.php'), "<?php\nini_set('error_reporting', '');\necho $undefined;\n");
+    assert.equal(judge(record(`emptied-${name}`, binary, emptied).folder).json.groups.firstParty[0].masked, true, 'a level emptied is not the @ operator');
+  }
   const late = judge(record('late', target, put(join(root, 'src/late.php'), '<?php\nerror_reporting(0);\nregister_shutdown_function(function () { undefined_one(); });\n')).folder);
   assert.equal(late.code, 1, 'an error in a shutdown function of the project ends the run before the recorder sees it');
   assert.equal(late.json.recorded.neverEnded, 1);
@@ -1302,4 +1308,82 @@ test('lint: a code file that prints bytes outside its tags is named, a template 
   const r = run('lint-matrix.mjs', [manifest('bytes', root), '--php', target.path]);
   assert.equal(r.code, 0);
   assert.deepEqual(r.json.bytesOutsidePhp.sort(), ['src/after.php', 'src/before.php', 'src/mark.php']);
+});
+
+/** A work folder whose plan has every step done; the proofs are written as finish() writes them, on the code as it is. */
+async function worked(name) {
+  const { perimeterState, loadManifest } = await import(pathToFileURL(join(scripts, 'lib.mjs')).href);
+  const root = dir(`${name}-root`);
+  put(join(root, 'src/a.php'), '<?php\n');
+  put(join(root, 'src/b.php'), '<?php\n');
+  const folder = dir(`${name}-work`);
+  const m = put(join(folder, 'manifest.json'), JSON.stringify({ root, firstParty: ['src'], floor: '7.4', target: '8.5' }));
+  const check = (...more) => run('check-steps.mjs', [folder, ...more]);
+  const first = check();
+  const ids = first.json.missing.map((s) => s.id);
+  const commands = { scope: 'fingerprint snapshot', masks: 'error-masks', start: 'run-cli', blockers: 'config-diff', syntax: 'lint-matrix', symbols: 'symbol-check', guide: 'guide check', messages: 'log-diagnostics', coverage: 'coverage-report', unmasked: 'error-masks', 'syntax-after': 'lint-matrix', 'messages-after': 'log-diagnostics', 'same-result': 'compare-runs', outside: 'fingerprint verify' };
+  const prove = (id, change = {}) => put(join(folder, `${id}.json`), JSON.stringify({ proof: { command: commands[id], options: ['--baseline'], exit: 0, perimeter: perimeterState(loadManifest(m)).print, inputs: [{ versions: ['7.4.16', '8.5.12'], perimeterChangedSince: false }], ...change } }));
+  const plan = Object.fromEntries(ids.map((id) => [id, commands[id] ? `- [x] ${id} : ${id}.json` : `- [x] ${id} : fait, sans écart`]));
+  for (const id of Object.keys(commands)) prove(id);
+  const write = (change = {}) => put(join(folder, 'plan.md'), Object.values({ ...plan, ...change }).join('\n'));
+  write();
+  return { root, folder, first, ids, check, prove, write };
+}
+
+test('steps of the plan: all open at first, all proven at the end, and the plan of SKILL.md names the same ones', async () => {
+  const { first, ids, check } = await worked('plan-full');
+  assert.equal(first.code, 1);
+  const listed = [...readFileSync(join(here, '../SKILL.md'), 'utf8').matchAll(/^- (\d) `([\w-]+)`/gm)].map((l) => [Number(l[1]), l[2]]);
+  assert.deepEqual(listed, first.json.missing.map((s) => [s.step, s.id]));
+  const full = check();
+  assert.equal(full.code, 0);
+  assert.equal(full.json.done.length, ids.length);
+});
+
+test('steps of the plan: one missing, failed, accepted, left out with and without a reason', async () => {
+  const { check, prove, write } = await worked('plan-partial');
+  const judged = (list, change, ...more) => { write(change); const r = check(...more); return [r.code, r.json[list].map((s) => s.id)]; };
+  assert.deepEqual(judged('missing', { masks: '' }), [1, ['masks']]);
+  assert.deepEqual(judged('missing', { tasks: '- [ ] tasks : ' }), [1, ['tasks']]);
+  assert.deepEqual(judged('missing', { deploy: '- [ ] deploy : ' }, '--until', '5'), [0, []]);
+  assert.deepEqual(judged('skipped', { coverage: '- [-] coverage : aucune extension de couverture ici' }), [0, ['coverage']]);
+  assert.deepEqual(judged('failed', { coverage: '- [-] coverage : ' }), [1, ['coverage']]);
+  assert.deepEqual(judged('failed', { tests: '- [x] tests : ' }), [1, ['tests']]);
+  assert.deepEqual(judged('failed', { guide: '- [x] guide : symbols.json' }), [1, ['guide']], 'the report of another script');
+  assert.deepEqual(judged('failed', { guide: '- [x] guide : absent.json' }), [1, ['guide']]);
+  prove('messages-after', { options: [] });
+  assert.deepEqual(judged('failed', {}), [1, ['messages-after']], 'the mode that never fails');
+  prove('messages-after');
+  assert.deepEqual(judged('missing', { again: '- [ ] tests : to run again' }), [1, ['tests']]);
+  prove('start', { inputs: [] });
+  assert.deepEqual(judged('failed', {}), [1, ['start']], 'no binary ran');
+  prove('start');
+  prove('syntax', { exit: 1 });
+  assert.deepEqual(judged('failed', {}), [0, []], 'a diagnosis that finds something did its work');
+  prove('syntax-after', { exit: 1 });
+  assert.deepEqual(judged('failed', {}), [1, ['syntax-after']]);
+  assert.deepEqual(judged('accepted', { 'syntax-after': '- [x] syntax-after : syntax-after.json | lue : gabarit servi par un autre langage' }), [0, ['syntax-after']]);
+  prove('syntax-after', { inputs: [{ versions: ['8.5.12'], perimeterChangedSince: false }] });
+  assert.deepEqual(judged('failed', {}), [1, ['syntax-after']], 'one end only');
+});
+
+test('steps of the plan: a proof older than the code is out of date, a report made now from an old pass too', { skip: needsPhp }, async () => {
+  const { root, folder, check, prove } = await worked('plan-old');
+  rmSync(join(root, 'src/b.php'));
+  const stale = check();
+  assert.equal(stale.code, 1);
+  assert.deepEqual(stale.json.outOfDate.map((s) => s.id), ['unmasked', 'syntax-after', 'messages-after', 'same-result', 'outside'], 'the diagnosis made before the fixes still stands');
+  const ends = put(join(folder, 'manifest.json'), JSON.stringify({ root, firstParty: ['src'], floor: floor.version, target: target.version }));
+  assert.ok(ends);
+  for (const id of ['syntax', 'symbols', 'messages', 'unmasked', 'messages-after', 'outside']) prove(id, { inputs: [{ versions: [floor.version, target.version], perimeterChangedSince: false }] });
+  run('lint-matrix.mjs', [join(folder, 'manifest.json'), '--php', floor.path, '--php', target.path, '--proof', join(folder, 'syntax-after.json')]);
+  const steps = put(join(folder, 'steps.json'), JSON.stringify([{ id: 'a', file: join(root, 'src/a.php'), expect: { outcome: 0 } }]));
+  const passes = () => { run('run-cli.mjs', [steps, join(folder, 'pass'), ...bothEnds(), '--proof', join(folder, 'start.json')]); };
+  const compare = () => { run('compare-runs.mjs', [join(folder, 'pass', floor.version), join(folder, 'pass', target.version), '--proof', join(folder, 'same-result.json')]); return check().json; };
+  passes();
+  assert.deepEqual([compare().outOfDate, check().code], [[], 0]);
+  put(join(root, 'src/c.php'), '<?php\n');
+  passes();
+  rmSync(join(root, 'src/c.php'));
+  assert.ok(compare().outOfDate.some((s) => s.id === 'same-result' && /older than the last change/.test(s.why)));
 });
