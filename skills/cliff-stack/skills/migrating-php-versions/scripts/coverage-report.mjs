@@ -1,14 +1,12 @@
 #!/usr/bin/env node
 // Says which first-party code a run never executed, from the files coverage-prepend.php wrote.
-// neverLoaded: source files of the perimeter no request or command loaded. partlyRun: loaded files with the
-// executable lines that never ran. Nothing about these lines is proven by the run, whatever its log says.
-// loadedLinesUnmeasured: files a run loaded without a coverage driver; neverLoaded holds without one, the lines do not.
+// What each list holds is said in the report itself, under howToRead.
 // Exit 2 when there is no usable data (no file, or no coverage driver was loaded): that is not full coverage.
 // Every file of the folder is added up: empty it before the pass, a run made before a fix counts lines that moved.
 // Usage: node coverage-report.mjs <manifest.json> <coverage-dir> [--run-root <path the run was made from>]
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { finish, isFirstParty, isSource, loadManifest, parseArgs, relativeToRoot, undeclaredPhp, walk, withRunRoot } from './lib.mjs';
+import { explain, finish, isFirstParty, isSource, loadManifest, parseArgs, relativeToRoot, undeclaredPhp, walk, withRunRoot } from './lib.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 if (args._.length < 2) {
@@ -25,6 +23,12 @@ const loaded = new Set();
 const elsewhere = new Set();
 const written = [];
 const mixedAfter = 30 * 60 * 1000;
+const becomes = 'Chaque entrée devient une étape de plus du parcours, ou une ligne « jamais exécuté » du rapport.';
+const howToRead = {
+  neverLoaded: `Fichiers du périmètre qu'aucune exécution n'a chargés, connus même sans extension de couverture. ${becomes} Ce rapport, enregistré dans un fichier, se donne à symbol-check --coverage : un fichier jamais chargé peut être le seul à définir ce que du code chargé emploie.`,
+  loadedLinesUnmeasured: 'Fichiers chargés dont les lignes n\'ont pas été comptées, faute d\'extension de couverture : le code de sortie reste 2.',
+  partlyRun: `Lignes exécutables jamais exécutées dans les fichiers chargés : rien n'y est prouvé par la passe, quoi qu'en dise son journal. ${becomes}`,
+};
 const report = { runs: 0, runsWithoutDriver: 0, php: [], warnings: [] };
 for (const name of (existsSync(args._[1]) ? readdirSync(args._[1]) : []).filter((n) => n.endsWith('.json'))) {
   const run = JSON.parse(readFileSync(join(args._[1], name), 'utf8'));
@@ -95,4 +99,5 @@ if (written.length) {
 }
 if (report.php.length > 1) report.warnings.push(`runs of several PHP versions are added up (${report.php.join(', ')}): a line run under one counts as run`);
 if (report.runsWithoutDriver && usable) report.warnings.push(`${report.runsWithoutDriver} runs had no coverage driver: what they executed is not counted`);
+explain(report, howToRead);
 finish(report, usable && ran.size ? (undeclared.length ? 1 : 0) : 2, [{ versions: report.php, from: written.length ? Math.min(...written) : 0 }]);

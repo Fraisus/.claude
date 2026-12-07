@@ -1,18 +1,22 @@
 #!/usr/bin/env node
 // Runs the same command-line steps under each PHP binary given, one pass folder per version, for compare-runs.mjs.
-// A step is a file or a piece of code: { "id", "file" | "code", "args"?, "stdin"?, "cwd"?, "env"?, "expect"? }.
-// expect: { "outcome": <exit code>, "contains": "<text>" }. Without it the step ran but proves nothing reached.
-// "errorTextExpected": true on a step whose own output holds the words of a PHP fatal error: they fail any other step.
-// Each binary runs with the configuration file of the server for that version; "none" has to be said explicitly.
+// The format of a step and the meaning of each option are printed by the usage, run without arguments.
 // Usage: node run-cli.mjs <steps.json> <out-dir> --php <binary> --ini <php.ini|none> [--php ... --ini ...] [--define key=value ...]
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { execPhp, finish, iniDefine, parseArgs, perimeterOfPass, probePhp, readSteps, uniqueName, writeStep } from './lib.mjs';
+import { alsoLoadedNote, execPhp, finish, iniDefine, parseArgs, perimeterOfPass, probePhp, readSteps, stepsHelp, uniqueName, writeStep } from './lib.mjs';
 
+const help = `Étape : { "id", "file" | "code", "args"?, "stdin"?, "cwd"?, "env"?, "expect"?, "timeout"?, "errorTextExpected"? }.
+${stepsHelp}
+"timeout" : millisecondes, une minute par défaut ; arrêtée à cette limite, l'étape échoue sans code de sortie et son meta.json en porte la raison (reason).
+"code" : un code qui contient des barres obliques inverses ou des guillemets s'écrit dans un fichier du dossier de travail et se donne par "file", au lieu d'un double échappement JSON.
+Une passe par version, dans <out-dir>/<version>/. --ini est vérifié : un fichier que PHP n'a pas chargé rend la passe inutilisable ; none se dit seulement quand le projet tourne réellement sans fichier de configuration, jamais par commodité. alsoLoaded : ${alsoLoadedNote}
+--define clé=valeur passe un réglage à PHP, valeur mise entre guillemets : PHP lirait sinon un ~ ou un mot nu comme une expression.
+Code de sortie 1 dès qu'une étape échoue ou qu'un binaire est inutilisable.`;
 const args = parseArgs(process.argv.slice(2), ['php', 'ini', 'define']);
 const [stepsFile, outDir] = args._;
 if (!stepsFile || !outDir || !args.php || args.php.length !== args.ini?.length) {
-  console.error('usage: run-cli.mjs <steps.json> <out-dir> --php <binary> --ini <php.ini|none> [--php ... --ini ...] [--define key=value ...]');
+  console.error(`usage: run-cli.mjs <steps.json> <out-dir> --php <binary> --ini <php.ini|none> [--php ... --ini ...] [--define key=value ...]\n${help}`);
   process.exit(2);
 }
 const steps = readSteps(stepsFile);

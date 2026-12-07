@@ -356,6 +356,32 @@ export function perimeterOfPass() {
 /** Files that set PHP for their folder and below. */
 export const directoryConfiguration = /(?:^|\/)(?:\.htaccess|\.user\.ini|php\.ini)$/i;
 
+/** Adds howToRead to a report: the note of each field the report holds, at any depth, so that what a field means is
+ *  read next to the data. A field counts unless it holds only empty lists, 0 or false: null is a value (a line
+ *  changed by a fix). notes: { field: text for the agent }. */
+export function explain(report, notes) {
+  const held = new Set();
+  const meaningful = (value) => value === null || (typeof value === 'object' ? Object.values(value).some(meaningful) : Boolean(value));
+  const visit = (value) => {
+    if (!value || typeof value !== 'object') return;
+    for (const [key, inner] of Object.entries(value)) {
+      if (meaningful(inner)) held.add(key);
+      visit(inner);
+    }
+  };
+  visit(report);
+  const kept = Object.entries(notes).filter(([field]) => held.has(field));
+  if (kept.length) report.howToRead = Object.fromEntries(kept);
+}
+
+/** One note for the files a binary read on top of --ini, in the reports and usages that name them. */
+export const alsoLoadedNote = 'Fichiers de configuration que PHP a lus en plus de --ini (dossier scanné) : la passe a tourné avec eux, à confronter à ce que le serveur charge.';
+
+/** How a step of run-cli.mjs or replay.mjs proves it ran, printed in their usage. */
+export const stepsHelp = `expect : { "outcome": <code de sortie ou statut>, "contains": "<texte>" }. contains se cherche dans la sortie de l'étape (sortie standard, corps de la réponse), hors des messages que PHP affiche lui-même ; la sortie d'erreur ne compte pas. Sans attente, l'étape est unproven : son égalité ne prouvera pas que le traitement a tourné.
+Une étape échoue sur une attente manquée, sur une issue en erreur que son attente ne nomme pas, et dès qu'une de ses sorties porte une erreur fatale de PHP (phpError), attente remplie ou non : un texte affiché avant un plantage ne prouve pas le traitement. Les mots d'une erreur fatale suivis de deux-points suffisent, où qu'ils soient, balise de fin échappée ou non (JSON, entités HTML), un site qui retraite sa page en changeant la forme.
+"errorTextExpected": true, posé après lecture de sa sortie, sur une étape qui affiche légitimement ces mots (lecture d'un journal, message de l'application) : sa propre erreur fatale n'est plus vue que par compare-runs et le journal.`;
+
 /** Ends a script: prints its report and exits. With --proof <work folder>/<name>.json, the report is also written there
  *  with what check-steps.mjs reads: the exit code, the state of the perimeter (manifest.json of that folder), and each
  *  input with its versions, its date and whether the perimeter changed since. A report made now from an old pass is old.

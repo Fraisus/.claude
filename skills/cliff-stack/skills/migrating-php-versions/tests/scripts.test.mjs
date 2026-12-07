@@ -157,6 +157,27 @@ test('compare: two passes that both failed are never identical', () => {
   assert.deepEqual(r.json.identical, []);
 });
 
+test('reading: a report explains the fields it holds and no other, a usage gives the format of a step', () => {
+  const [a, b] = [join(work, 'read-a'), join(work, 'read-b')];
+  step(a, 'send', { outcome: 403, failed: true, expect: 'none' }, { 'body.txt': 'bad token' });
+  step(b, 'send', { outcome: 403, failed: true, expect: 'none' }, { 'body.txt': 'bad token' });
+  const compared = run('compare-runs.mjs', [a, b]).json;
+  assert.deepEqual(Object.keys(compared.howToRead), ['bothFailed']);
+  const root = dir('read-log');
+  put(join(root, 'src/a.php'), '<?php\n');
+  const m = manifest('read-log', root);
+  const entry = (level, line) => `[02-Dec-2026 10:00:00 UTC] PHP ${level}:  wording in ${root}/src/a.php on line ${line}\n`;
+  const reference = put(join(work, 'read-ref.json'), JSON.stringify(run('log-diagnostics.mjs', [m, put(join(work, 'read-before.log'), entry('Warning', 3))]).json));
+  const sorted = run('log-diagnostics.mjs', [m, put(join(work, 'read-now.log'), entry('Fatal error', 3)), '--baseline', reference]).json;
+  assert.deepEqual(Object.keys(sorted.howToRead).sort(), ['baselineOnSameLine', 'firstParty', 'severityRaised']);
+  for (const [script, field] of [['run-cli.mjs', 'errorTextExpected'], ['replay.mjs', 'capture']]) {
+    const usage = run(script, []);
+    assert.equal(usage.code, 2);
+    assert.match(usage.stderr, new RegExp(`"${field}"`));
+    assert.match(usage.stderr, /phpError/);
+  }
+});
+
 test('compare: a volatile fragment is masked, a result sharing its line is still compared', () => {
   const body = (token, total) => `<p>order</p>\n<p>token ${token} total ${total}</p>\n`;
   const pass = (name, token, total) => {
@@ -862,6 +883,8 @@ test('symbols: a function a later version no longer provides is named; a polyfil
   assert.equal(r.code, 1);
   assert.deepEqual(r.json.missing.map((s) => [s.name, s.missingUnder.length, s.uses[0].file, s.uses[0].line]), [['each', 1, 'src/a.php', 4]]);
   assert.deepEqual(r.json.definedNowhere.map((s) => s.name), ['App\\Other']);
+  for (const field of ['missing', 'definedNowhere', 'how', 'notChecked']) assert.ok(r.json.howToRead[field], field);
+  assert.equal(r.json.howToRead.definedOnlyInUnloaded, undefined);
   const clean = symbolProject('symbols-clean', { 'src/a.php': 'strlen("a"); new \\ArrayObject();' });
   assert.equal(run('symbol-check.mjs', [clean, ...bothEnds()]).code, 0);
   const single = run('symbol-check.mjs', [m, '--php', target.path, '--ini', 'none']);
@@ -987,6 +1010,7 @@ test('symbols: a value PHP 8 refuses at an array or object parameter is named, t
   assert.deepEqual(refused.json.strictArguments.refused.map((e) => [e.function, e.parameter, e.given]), [
     ['count', '#1 $value', 'a literal scalar'], ['in_array', '#2 $haystack', 'null'], ['implode', '#2 $array', 'a literal scalar'], ['get_object_vars', '#1 $object', 'an array'],
   ]);
+  assert.ok(refused.json.howToRead.strictArguments && refused.json.howToRead.refused);
   const member = symbolsOf('symbols-member', { 'src/a.php': 'class K { const IMPLEMENTS = 1; static function implements() {} }\n$x = [K::IMPLEMENTS, PHP_EOL];\necho in_array(K::IMPLEMENTS, $hay), array_search(K::implements(), $hay), count(new #[A] class implements \\Countable, \\IteratorAggregate { });' });
   assert.deepEqual([member.code, member.json.definedNowhere, place(member.json.strictArguments.toExercise)], [0, [], [['array_search', '#2 $haystack', ['src/a.php:4']], ['in_array', '#2 $haystack', ['src/a.php:4']]]]);
   const words = symbolsOf('symbols-words', { 'src/a.php': 'use Lib\\{Tool, function helper};\nclass Z { const V = 7; }\nclass Y { const NEW = "Z", USE = 1, LIMIT = 2; const TRAIT = 3; public $class = "Z"; static function new() {} function f($a) { return LIMIT_X ? $a : 0; } }\n$o = new Y; new Tool(); helper();\necho Y::NEW::V, $o->class::V, Y::USE;', 'vendor/tool.php': 'namespace Lib;\nclass Tool {}\nfunction helper() {}' });
@@ -1160,6 +1184,7 @@ test('symbols: the files a run loaded are known without a coverage driver, and n
   assert.equal(covered.code, 2);
   assert.deepEqual(covered.json.neverLoaded, ['src/walkers/_libs/mobile.php']);
   assert.deepEqual(covered.json.loadedLinesUnmeasured, ['src/index.php', 'src/menu.php']);
+  assert.deepEqual(Object.keys(covered.json.howToRead), ['neverLoaded', 'loadedLinesUnmeasured']);
   const r = run('symbol-check.mjs', [m, ...bothEnds(), '--coverage', put(join(work, 'symbols-run-coverage.json'), JSON.stringify(covered.json))]);
   assert.equal(r.code, 1);
   assert.deepEqual(r.json.definedOnlyInUnloaded.map((s) => [s.name, s.uses[0].file]), [['Mobile_Walker', 'src/index.php']]);

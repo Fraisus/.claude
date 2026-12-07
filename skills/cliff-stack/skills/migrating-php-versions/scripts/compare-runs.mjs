@@ -3,15 +3,12 @@
 // included, at any depth: exported rows, captured messages). Exit 1 when a step differs, is missing, failed in both
 // passes, or when nothing was compared.
 // Files are compared byte for byte: they are only cut into pieces to name where they differ.
-// --noise <pass>: a second pass made exactly like <pass-a> (same version, same state). A word that differs between
-// the two is volatile (token, date): <pass-b> may hold another word at that place, and nothing else. An insertion, an
-// emptied value, or a piece too large to align word by word is a difference.
-// --ignore <id>: a step known to differ by construction (it prints the version); listed, never counted.
-// Two passes that both failed are never "identical": the step did not reach its processing.
+// --noise <pass>: a second pass made exactly like <pass-a>; a word that differs between the two is volatile.
+// What each field holds is said in the report itself, under howToRead.
 // Usage: node compare-runs.mjs <pass-a> <pass-b> [--noise <pass-a-again>] [--ignore <id> ...]
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { finish, hunks, parseArgs, sameFile, statOrNull } from './lib.mjs';
+import { explain, finish, hunks, parseArgs, sameFile, statOrNull } from './lib.mjs';
 
 const args = parseArgs(process.argv.slice(2), ['ignore']);
 const [passA, passB] = args._;
@@ -36,6 +33,13 @@ if (args.noise && (sameFile(args.noise, passA) || sameFile(args.noise, passB))) 
 }
 const shown = 20;
 const width = 300;
+const howToRead = {
+  different: 'Par étape, chaque fichier de son dossier (sous-dossiers compris) qui diffère à l\'octet, ou chaque valeur de meta.json : tout ce que l\'étape a relevé compte, statut et adresse de redirection compris.',
+  bothFailed: 'Échec des deux côtés : le traitement n\'a pas été atteint. Corriger le parcours ou le banc, ne rien conclure.',
+  ignored: 'Écartées par --ignore, jamais comptées.',
+  masked: 'Fragments masqués par étape, chacun à lire : une valeur qui varie entre A et --noise masque toute valeur à cette place sous B, même devenue fixe (vérifié 2026-12 : un identifiant d\'objet aléatoire sous 7.4, constant sous 8.5). B n\'y peut porter qu\'un autre mot : une valeur vidée, un ajout ou un morceau trop long pour être aligné mot à mot reste un écart.',
+  onVolatilePiece: 'Le morceau qui diffère porte aussi un fragment volatil : l\'écart est à lire.',
+};
 
 /** Cut after each line end, between two adjacent tags and after a comma that opens a new value, losing nothing. */
 const pieces = (text) => text.split(/(?<=\n)|(?<=>)(?=<)|(?<=,)(?=["{[])/);
@@ -180,4 +184,5 @@ const origin = (dir) => {
   const written = readdirSync(dir).map((id) => join(dir, id, 'meta.json')).filter(existsSync).map((f) => statSync(f).mtimeMs);
   return { versions: [facts.version ?? facts.server?.slice(4)].filter(Boolean), from: written.length ? Math.min(...written) : 0, perimeter: facts.perimeter };
 };
+explain(report, howToRead);
 finish(report, !compared || Object.keys(report.different).length || report.bothFailed.length || report.missing.length ? 1 : 0, [origin(passA), origin(passB)]);

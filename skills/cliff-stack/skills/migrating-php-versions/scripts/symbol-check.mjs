@@ -3,33 +3,37 @@
 // without running any file.
 // Definitions are read in every source file under the root (third-party included) and under each --defined-in folder
 // (code living outside the root that the project runs with); each binary says what it provides with its configuration.
-// missing: used, defined by no file, provided by some of the binaries only (removed from PHP, extension not loaded).
-// A constant, a static call or a class constant is listed there only: when a part of the binaries provides it.
-// A bare word of the same name as such a constant (a key in "$a[word]", the case of an enum) is listed with it.
-// definedNowhere: used, defined by no file, provided by no binary. With one binary, what it lacks is all here.
-// compiledAtRunTime: the places that compile a text (eval), whose code is not read.
-// definedOnlyInUnloaded (--coverage): used by code a run loaded, defined only in files that run never loaded.
-// quoted: names found only as text ('name', 'Class::method'); namedOnly: classes defined nowhere that only an
-// attribute names, which PHP never looks up. Both are listed to be read and do not change the exit code.
-// definedOnlyFromPhp8: lines starting with #[ that hold code after the attribute, a comment before PHP 8, and the
-// names they define; listed, not counted.
-// How a name is used: new, static, extends, trait, call (PHP stops when it is missing); type, catch, instanceof
-// (PHP goes on until a value meets the type, or the branch no longer matches); name (Name::class, a callback or
-// a text); attribute (looked up only when the code reads the attribute); string.
-// notChecked, in every report: what an empty list does not prove. A report without alert is no proof of absence.
-// strictArguments: calls of the functions of PHP at a parameter declared as an array or an object, or as a number
-// only. refused, the value written in the call is itself refused; toExercise, the others (for a number, the values
-// not written as one). Both are listed to be read and exercised
-// and do not change the exit code.
-// Exit 1 when one of the three lists is not empty, a file could not be read or a binary is unusable; 2 when nothing was checked.
+// What each list holds is said in the report itself, under howToRead.
+// Exit 1 when missing, definedNowhere or definedOnlyInUnloaded is not empty, a file could not be read or a binary is
+// unusable; 2 when nothing was checked.
 // Usage: node symbol-check.mjs <manifest.json> --php <binary> --ini <php.ini|none> [--php ... --ini ...]
 //        [--defined-in <folder> ...] [--coverage <report of coverage-report.mjs, as a file>]
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execPhp, finish, isFirstParty, isSource, loadManifest, parseArgs, probePhp, undeclaredPhp, uniqueName, walk, whyFailed } from './lib.mjs';
+import { alsoLoadedNote, execPhp, explain, finish, isFirstParty, isSource, loadManifest, parseArgs, probePhp, undeclaredPhp, uniqueName, walk, whyFailed } from './lib.mjs';
 
 const usesShown = 20;
+const outsideExitCode = 'Hors du code de sortie.';
+const howToRead = {
+  alsoLoaded: alsoLoadedNote,
+  missing: 'Employé, défini par aucun fichier, fourni par une partie des binaires seulement (providedBy, missingUnder) : fonction ou classe retirée de PHP, extension que cette configuration ne charge plus, fonction désactivée. Seule liste des constantes, méthodes statiques et constantes de classe (kind) : contrôlées quand la classe est celle de PHP et qu\'une partie des binaires les fournit, donc jamais avec un seul binaire ; écrites seulement dans un attribut, comptées sous PHP 8 seulement, où la ligne n\'est pas un commentaire. Un mot nu du même nom qu\'une telle constante (clé "$a[mot]" dans un texte, cas d\'enum) y figure à tort.',
+  definedNowhere: 'Employé, défini par aucun fichier lu, fourni par aucun binaire ; avec un seul binaire, tout ce qui lui manque est ici. Le code avec lequel le projet tourne hors de la racine se donne par --defined-in ; ce qui reste est l\'appel d\'un composant absent de cette installation, ou un nom faux.',
+  definedOnlyInUnloaded: 'Employé dans un fichier que la passe a chargé, défini seulement dans des fichiers qu\'elle n\'a jamais chargés ; le code tiers et celui de --defined-in ne comptent comme chargés que si la passe les a inclus sous le nom lu ici. La branche qui l\'emploie s\'arrêtera si rien ne charge ce fichier : l\'exercer avec la donnée qui y mène, sous la version actuelle d\'abord, le défaut pouvant précéder le chantier.',
+  onlyAsTextInAnotherCase: `Le nom n'apparaît que comme texte, dans une autre casse que la définition : le plus souvent un mot ordinaire. ${outsideExitCode}`,
+  definedOnlyFromPhp8: `Fichiers où du code suit un attribut sur une ligne commençant par #[ (lines), et les classes, fonctions et constantes qu'il définit (names ; une méthode ou une constante de classe n'y figure que par sa ligne). ${outsideExitCode}`,
+  attributeLinesAlsoReadBy: 'Binaire antérieur à 8.0 qui relit les fichiers portant un #[ ; ce qu\'il y lit en plus s\'ajoute aux emplois. Un fichier que sa grammaire refuse n\'est pas relu, le contrôle de syntaxe le nomme ; antérieur à 7.0, il dit ce qu\'une ligne #[ cache sans ajouter ses emplois.',
+  namedOnly: `Un attribut de compatibilité posé pour une version récente reste sans effet sous une ancienne. ${outsideExitCode}`,
+  quoted: `Nom absent d'une partie des binaires, écrit seulement en texte ('nom', 'Classe::méthode') : rappel passé en chaîne, ou simple mot. ${outsideExitCode}`,
+  how: 'new, static, extends, trait, call, method, constant : PHP s\'arrête si le symbole manque. type, catch, instanceof : PHP continue tant qu\'aucune valeur ne rencontre le type, puis s\'arrête sur une erreur de type, ou la branche ne correspond plus jamais (une exception retirée n\'est plus attrapée), sans message. attribute : cherché seulement quand le code lit l\'attribut, jamais avant PHP 8. string : nom écrit en texte. name : Nom::class, qui ne charge rien seul mais compose un rappel ou une création d\'objet, compté comme un emploi. Un mot qu\'une version récente réserve reste un appel sous celles qui ne le réservent pas : chaque binaire en juge.',
+  nameQuotedInFile: 'Le fichier cite aussi ce nom en texte, souvent un test d\'existence : à lire, la garde n\'est pas prouvée.',
+  fileNeverLoaded: 'Emploi dans un fichier que la passe de --coverage n\'a jamais chargé.',
+  readWithoutGrammar: 'Ces fichiers se relisent ; le contrôle de syntaxe dit le plus souvent ce qui les arrête. Un fichier dont la syntaxe passe et que la compilation refuse n\'y figure pas.',
+  strictArguments: `Appels de fonctions de PHP à un paramètre déclaré tableau, objet, ou seulement nombre. Quand la valeur est autre chose (null, false, une chaîne ; pour un nombre, une chaîne qui n'en est pas un, dont PHP 7 garde ce qu'il lit en tête), PHP 7 avertit et continue le plus souvent, quelques fonctions s'arrêtant déjà ; à partir de 8.0 l'appel s'arrête. Pour un nombre, seuls les arguments qui n'en sont pas un par leur écriture sont listés. Types lus dans les déclarations du binaire le plus récent, qui doit être un PHP 8 ; aucune fonction n'est appelée. refused et toExercise : ${outsideExitCode.toLowerCase()}`,
+  refused: 'La valeur écrite dans l\'appel est elle-même refusée (littéral, null à un paramètre qui ne l\'admet pas, ancien ordre des arguments, tableau à un paramètre objet, objet neuf à un paramètre tableau) : chaque entrée se lit et s\'exécute aux deux bouts.',
+  toExercise: 'Par fonction et paramètre, les endroits dont l\'argument n\'est écrit ni comme un tableau ni comme un objet neuf, null compris quand la déclaration l\'admet (placesInFilesNeverLoaded : fichiers jamais chargés). La liste ne dit pas ce que vaut la valeur : chaque endroit s\'exerce aux deux bouts avec la valeur vide que le socle rend réellement, et ce qui n\'est pas exercé entre au rapport comme non exécuté.',
+  notChecked: 'Ce qu\'une liste vide ne prouve pas, ici comme dans strictArguments ; ce que seul le serveur web fournit ou retire se lit dans une page servie.',
+};
 const stop = (message) => { console.error(message); process.exit(2); };
 const args = parseArgs(process.argv.slice(2), ['php', 'ini', 'defined-in']);
 if (!args._[0] || !args.php || args.php.length !== args.ini?.length) {
@@ -392,6 +396,7 @@ if (report.quoted.length) report.warnings.push(`${report.quoted.length} names so
 if (binaries.length === 1) report.warnings.push('one binary: nothing is compared across versions, what it lacks is under definedNowhere');
 if (!neverLoaded) report.warnings.push('no --coverage: symbols defined only in files a run never loads are not looked for');
 
+explain(report, howToRead);
 const unloadedCounted = (report.definedOnlyInUnloaded?.length ?? 0) - onlyOtherCase;
 const failed = report.missing.length || report.definedNowhere.length || unloadedCounted || undeclared.length || unreadable.length || binaries.length < args.php.length;
 finish(report, failed ? 1 : 0, [{ versions: binaries.map((b) => b.version) }]);

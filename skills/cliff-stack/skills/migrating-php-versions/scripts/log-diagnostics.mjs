@@ -13,7 +13,7 @@
 // the fixes, so an old entry moved by an edit is not counted as new.
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { align, finish, isFirstParty, loadManifest, parseArgs, phpLevels as levels, relativeToRoot, statOrNull, withRunRoot } from './lib.mjs';
+import { align, explain, finish, isFirstParty, loadManifest, parseArgs, phpLevels as levels, relativeToRoot, statOrNull, withRunRoot } from './lib.mjs';
 
 const usage = 'usage: log-diagnostics.mjs <manifest.json> <php_error.log|folder of coverage-prepend.php> [--baseline <previous-output.json|none>] [--symbols <symbol-check.json>] [--since "YYYY-MM-DD HH:MM[+HH:MM]"] [--log-root <path the log was written from>] [--before <dir>]';
 const args = parseArgs(process.argv.slice(2));
@@ -31,6 +31,14 @@ const otherDated = /^\[\d{2}-\w{3}-\d{4} /;
 // Another writer's format (web server, process manager) wraps the PHP message: seen, but not read.
 const wrapped = new RegExp(`PHP (?:${levels}):`);
 const maxMessageLines = 200;
+const howToRead = {
+  firstParty: 'Code maison, entrées dédoublonnées, moins ce que la référence contenait à l\'identique.',
+  otherInProject: 'Code tiers du projet : lire la pile avant de classer en « code tiers à mettre à jour », une valeur fautive passée par le code maison se corrigeant chez l\'appelant.',
+  outsideProject: 'Outil ou environnement : un outil de ligne de commande peut émettre ses propres dépréciations sous la cible, sans rapport avec le projet. Un avertissement de démarrage sur une extension relève de l\'étape des blocages, pas du code.',
+  severityRaised: 'La référence ne portait sur cette ligne que des avertissements, la cible y arrête l\'exécution : à traiter en premier.',
+  baselineOnSameLine: 'Même ligne dans la référence, autre formulation ou autre niveau, fréquent à la traversée d\'une version majeure : relire les deux avant de compter l\'entrée comme nouvelle. Ne vaut que si les deux journaux viennent du même parcours.',
+  lineBefore: 'Ligne d\'avant les correctifs (--before) ; null : la ligne elle-même a été ajoutée ou modifiée, l\'entrée est à lire.',
+};
 
 const months = { Jan: '01', Feb: '02', Mar: '03', Apr: '04', May: '05', Jun: '06', Jul: '07', Aug: '08', Sep: '09', Oct: '10', Nov: '11', Dec: '12' };
 /** "02-Dec-2026 15:25:18 UTC" as { written: "2026-12-02 15:25:18", zone: "UTC" }: sortable, time zone kept apart. */
@@ -219,6 +227,7 @@ for (const [name, group] of Object.entries(groups)) {
     severityRaised: kept.filter((d) => d.severityRaised).length,
   };
 }
+explain(report, howToRead);
 // A log says when it was last written, not when its first entry was made nor by which version.
 finish(report, baseline && (report.groups.firstParty.length || unparsed || (recorded ? recorded.neverEnded || recorded.handlerReplaced || !silenceProven : !inProject)) ? 1 : 0,
   [recorded ? { versions: recorded.php, from: recorded.runs ? firstRun : 0 } : { versions: [], from: statSync(args._[1]).mtimeMs }]);
