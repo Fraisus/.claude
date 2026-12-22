@@ -43,8 +43,8 @@ encadrer. Écrites sur quarante pages, ces dix clés divergent à la première r
 
 **Une page qui présente un réglage doit d'abord dire où il se trouve.** Un panneau photographié hors
 de son contexte suppose que le lecteur sait déjà l'atteindre, ce qui est exactement ce qu'il ignore.
-Ce reproche a porté sur cinquante pages d'un même manuel, qui ouvraient toutes sur un schéma ou sur
-un panneau, jamais sur le geste qui y mène.
+C'est le reproche le plus répandu sur un manuel illustré : des pages qui ouvrent sur un schéma ou un
+panneau, jamais sur le geste qui y mène.
 
 **Ce n'est pas un média de plus, c'est le premier temps de la même scène.** Posé à part, l'accès
 sort de la mise en scène : une capture étroite au milieu de la colonne, sans le décor qui la situe.
@@ -199,8 +199,8 @@ Tous mesurés, tous silencieux, et chacun donne une image qui paraît correcte d
 
 **Une clé acceptée par un chemin et ignorée par un autre est pire qu'une clé absente.** Rien ne la
 signale, et la table paraît juste. Un ajustement appliqué sur un chemin d'exception et oublié sur le
-chemin le plus fréquent a laissé quatre-vingt-onze captures traîner le blanc que d'autres clés
-venaient d'y creuser.
+chemin le plus fréquent laisse le défaut sur la majorité des captures. Toute clé se vérifie donc sur
+chacun des chemins qui la lisent.
 
 **Un intitulé se compare en entier.** « Lignes intercalaires » termine aussi « Opacité des lignes
 intercalaires » : une comparaison partielle bascule le voisin, et le réglage demandé n'apparaît
@@ -221,7 +221,6 @@ deux. Le type d'élément prime sur la descendance.
 **Une entrée de menu se juge sur son seul intitulé.** Juger sur tout le texte, sous-menu compris,
 fait disparaître l'entrée native sous laquelle un module tiers s'est glissé.
 
-**Trois correctifs échoués sur le même point valent un arrêt.** Un menu trop long pour son encart a
-résisté à trois tentatives de bornage, chacune cassant autre chose. La quatrième n'a pas été une
-quatrième tentative mais un changement de niveau : découper la prise autour de son sujet, sans
-toucher à la page photographiée.
+**Trois correctifs échoués sur le même point valent un arrêt** et un changement de niveau, pas une
+quatrième tentative : pour un menu trop long pour son encart, découper la prise autour de son sujet
+plutôt que borner encore, sans toucher à la page photographiée.
