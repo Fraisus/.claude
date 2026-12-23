@@ -62,7 +62,7 @@
       "~/.claude"
     ]
   },
-  "model": "claude-fable-5-2",
+  "model": "fable",
   "enableAllProjectMcpServers": true,
   "hooks": {
     "PostToolUse": [
@@ -106,6 +106,9 @@
     },
     "claude-fable-5-2": {
       "effortLevel": "medium"
+    },
+    "claude-opus-5-6": {
+      "effortLevel": "high"
     }
   },
   "switchModelsOnFlag": false,
