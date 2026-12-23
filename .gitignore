@@ -35,6 +35,7 @@
 # et sauf les clones de marketplaces : état runtime (repos git imbriqués), pas de la config
 /plugins/marketplaces/
 # et sauf les caches runtime : régénérés à l'usage, pur bruit de diff
+/plugins/cache/
 /plugins/plugin-catalog-cache.json
 /plugins/.last_inuse_sweep
 /plugins/plugin-directory-cache-v2.json
