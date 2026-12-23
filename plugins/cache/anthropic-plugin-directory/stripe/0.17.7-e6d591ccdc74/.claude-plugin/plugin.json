@@ -1,0 +1,29 @@
+{
+  "name": "stripe",
+  "displayName": "Stripe",
+  "description": "Accept payments and manage your business with Stripe. Build and debug integrations with help from the Docs. Set up hosting, domains, and databases. Incorporate your company with Stripe Atlas.",
+  "version": "0.17.7",
+  "author": {
+    "name": "Stripe",
+    "url": "https://stripe.com"
+  },
+  "homepage": "https://docs.stripe.com",
+  "icon": "./assets/parallelogram.png",
+  "mcpServers": "./.mcp.json",
+  "documentationUrl": "https://docs.stripe.com",
+  "supportUrl": "https://support.stripe.com",
+  "privacyPolicyUrl": "https://stripe.com/privacy",
+  "termsOfServiceUrl": "https://stripe.com/legal/ssa",
+  "repository": "https://github.com/stripe/ai",
+  "license": "MIT",
+  "keywords": [
+    "stripe",
+    "payments",
+    "webhooks",
+    "api",
+    "security",
+    "subscriptions",
+    "billing",
+    "cards"
+  ]
+}

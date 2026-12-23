@@ -1,4 +1,20 @@
 {
   "version": 2,
-  "plugins": {}
+  "plugins": {
+    "stripe@anthropic-plugin-directory": [
+      {
+        "scope": "user",
+        "installPath": "C:\\Users\\Cliff Rob\\.claude\\plugins\\cache\\anthropic-plugin-directory\\stripe\\0.17.7-e6d591ccdc74",
+        "version": "0.17.7-e6d591ccdc74",
+        "installedAt": "2026-12-22T14:53:57.734Z",
+        "lastUpdated": "2026-12-23T19:38:01.830Z",
+        "gitCommitSha": "e6d591ccdc74f8a303709bbec7484fb43a3b4d7d",
+        "directoryRepositoryKey": "github.com/stripe/ai#providers/claude/plugin",
+        "entryDeclarations": {
+          "strict": true,
+          "sourceIsExternal": true
+        }
+      }
+    ]
+  }
 }
